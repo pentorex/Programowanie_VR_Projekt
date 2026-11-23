@@ -14,6 +14,7 @@ const kamera = new THREE.PerspectiveCamera(
 )
 kamera.position.set(0, 1.6, 0)
 kamera.lookAt(0, 0.8, -0.6)
+scena.add(kamera) // Kamera dodana do sceny, aby podpięty do niej HUD był zawsze widoczny
 
 const renderer = new THREE.WebGLRenderer({ antialias: true })
 renderer.setSize(window.innerWidth, window.innerHeight)
@@ -44,6 +45,65 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight)
 })
 
+// --- HUD 3D W LEWYM GÓRNYM ROGU (WIDOCZNY RÓWNIEŻ W GOGLACH VR) ---
+let liczbaBledow = 0
+const MAX_BLEDOW = 3
+let graZakonczona = false
+
+const hudCanvas = document.createElement('canvas')
+hudCanvas.width = 640
+hudCanvas.height = 240
+const hudCtx = hudCanvas.getContext('2d')
+const hudTekstura = new THREE.CanvasTexture(hudCanvas)
+
+const hudMaterial = new THREE.MeshBasicMaterial({
+  map: hudTekstura,
+  transparent: true,
+  depthTest: false,
+  depthWrite: false
+})
+const hudSiatka = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.16), hudMaterial)
+hudSiatka.position.set(-0.24, 0.18, -0.65) // Lewy górny róg pola widzenia kamery
+hudSiatka.renderOrder = 999
+kamera.add(hudSiatka)
+
+function aktualizujHUD() {
+  hudCtx.clearRect(0, 0, hudCanvas.width, hudCanvas.height)
+
+  if (liczbaBledow === 0 && !graZakonczona) {
+    hudTekstura.needsUpdate = true
+    return
+  }
+
+  // Półprzezroczyste tło panelu
+  hudCtx.fillStyle = 'rgba(15, 15, 22, 0.72)'
+  hudCtx.beginPath()
+  hudCtx.roundRect(12, 12, hudCanvas.width - 24, hudCanvas.height - 24, 18)
+  hudCtx.fill()
+
+  // Rysowanie dużych X obok siebie
+  hudCtx.font = 'bold 92px sans-serif'
+  hudCtx.textBaseline = 'top'
+  hudCtx.fillStyle = '#ff3333'
+
+  const znakiX = Array(liczbaBledow).fill('X').join('  ')
+  hudCtx.fillText(znakiX, 34, 24)
+
+  if (graZakonczona) {
+    hudCtx.font = 'bold 34px sans-serif'
+    hudCtx.fillStyle = '#ffffff'
+    hudCtx.fillText('KONIEC GRY!', 34, 132)
+
+    hudCtx.font = '24px sans-serif'
+    hudCtx.fillStyle = '#cccccc'
+    hudCtx.fillText('Klawisz R lub oba spusty = restart', 34, 178)
+  }
+
+  hudTekstura.needsUpdate = true
+}
+
+aktualizujHUD()
+
 // --- INICJALIZACJA ŚWIATA FIZYCZNEGO (CANNON-ES) ---
 const swiatFizyczny = new CANNON.World()
 swiatFizyczny.gravity.set(0, -9.81, 0)
@@ -58,7 +118,7 @@ const kontaktKulaPowierzchnia = new CANNON.ContactMaterial(
   matFizycznyDomyslny,
   {
     friction: 0.4,
-    restitution: 0.35 // lekka sprężystość przy uderzeniu o stół lub ściankę pojemnika
+    restitution: 0.35
   }
 )
 
@@ -118,10 +178,17 @@ szescianWzorcowy.position.set(1.5, 0.5, -1.2)
 scena.add(szescianWzorcowy)
 
 // --- STÓŁ (THREE.JS + CANNON) ---
-const stolGeometria = new THREE.BoxGeometry(1.4, 0.8, 0.65)
+const STOL_WYMIARY = { szer: 1.4, wys: 0.8, gleb: 0.65 }
+const STOL_POZYCJA = new THREE.Vector3(0, 0.4, -0.55)
+
+const stolGeometria = new THREE.BoxGeometry(
+  STOL_WYMIARY.szer,
+  STOL_WYMIARY.wys,
+  STOL_WYMIARY.gleb
+)
 const stolMaterial = new THREE.MeshStandardMaterial({ color: 0x4a3625, roughness: 0.6 })
 const stol = new THREE.Mesh(stolGeometria, stolMaterial)
-stol.position.set(0, 0.4, -0.55)
+stol.position.copy(STOL_POZYCJA)
 stol.castShadow = true
 stol.receiveShadow = true
 scena.add(stol)
@@ -129,8 +196,10 @@ scena.add(stol)
 const cialoStolu = new CANNON.Body({
   mass: 0,
   material: matFizycznyDomyslny,
-  shape: new CANNON.Box(new CANNON.Vec3(1.4 / 2, 0.8 / 2, 0.65 / 2)),
-  position: new CANNON.Vec3(0, 0.4, -0.55)
+  shape: new CANNON.Box(
+    new CANNON.Vec3(STOL_WYMIARY.szer / 2, STOL_WYMIARY.wys / 2, STOL_WYMIARY.gleb / 2)
+  ),
+  position: new CANNON.Vec3(STOL_POZYCJA.x, STOL_POZYCJA.y, STOL_POZYCJA.z)
 })
 swiatFizyczny.addBody(cialoStolu)
 
@@ -140,7 +209,6 @@ function utworzPojemnik(szer, wys, gleb, material, pozycja, grubosc = 0.01) {
   grupa.position.copy(pozycja)
   const wysScianki = wys - grubosc
 
-  // Statyczne ciało fizyczne pojemnika złożone z 5 prostopadłościanów (dno + 4 ścianki)
   const cialoPojemnika = new CANNON.Body({
     mass: 0,
     material: matFizycznyDomyslny,
@@ -203,6 +271,7 @@ function utworzPojemnik(szer, wys, gleb, material, pozycja, grubosc = 0.01) {
     scianka.receiveShadow = true
   })
 
+  grupa.userData.wymiary = { szer, wys, gleb, grubosc }
   scena.add(grupa)
   swiatFizyczny.addBody(cialoPojemnika)
 
@@ -212,32 +281,36 @@ function utworzPojemnik(szer, wys, gleb, material, pozycja, grubosc = 0.01) {
 const matPojemnikCzerwony = new THREE.MeshStandardMaterial({ color: 0xee4444, roughness: 0.4 })
 const matPojemnikNiebieski = new THREE.MeshStandardMaterial({ color: 0x4488ee, roughness: 0.4 })
 
+const obiektyPojemnikow = []
 const definicjePojemnikow = [
-  { wymiar: [0.20, 0.16, 0.20], material: matPojemnikCzerwony, x: -0.45 },
-  { wymiar: [0.12, 0.10, 0.12], material: matPojemnikCzerwony, x: -0.18 },
-  { wymiar: [0.20, 0.16, 0.20], material: matPojemnikNiebieski, x: 0.18 },
-  { wymiar: [0.12, 0.10, 0.12], material: matPojemnikNiebieski, x: 0.45 }
+  { wymiar: [0.20, 0.16, 0.20], material: matPojemnikCzerwony, x: -0.45, kolorNazwa: 'czerwony', rozmiarNazwa: 'duzy' },
+  { wymiar: [0.12, 0.10, 0.12], material: matPojemnikCzerwony, x: -0.18, kolorNazwa: 'czerwony', rozmiarNazwa: 'maly' },
+  { wymiar: [0.20, 0.16, 0.20], material: matPojemnikNiebieski, x: 0.18, kolorNazwa: 'niebieski', rozmiarNazwa: 'duzy' },
+  { wymiar: [0.12, 0.10, 0.12], material: matPojemnikNiebieski, x: 0.45, kolorNazwa: 'niebieski', rozmiarNazwa: 'maly' }
 ]
 
 definicjePojemnikow.forEach((p) => {
-  utworzPojemnik(
+  const pojemnik = utworzPojemnik(
     p.wymiar[0],
     p.wymiar[1],
     p.wymiar[2],
     p.material,
     new THREE.Vector3(p.x, 0.8, -0.68)
   )
+  pojemnik.userData.kolor = p.kolorNazwa
+  pojemnik.userData.rozmiar = p.rozmiarNazwa
+  obiektyPojemnikow.push(pojemnik)
 })
 
-// --- KULE Z FIZYKĄ (DUŻE 0.13 m NIE ZMIESZCZĄ SIĘ W MAŁYM POJEMNIKU 0.10 m) ---
+// --- KULE Z FIZYKĄ ---
 const obiektyKul = []
 const definicjeKul = [
-  { srednica: 0.13, kolor: 0xee4444, x: -0.35, masa: 0.25 },
-  { srednica: 0.05, kolor: 0xee4444, x: -0.20, masa: 0.08 },
-  { srednica: 0.13, kolor: 0x4488ee, x: -0.05, masa: 0.25 },
-  { srednica: 0.05, kolor: 0x4488ee, x: 0.10, masa: 0.08 },
-  { srednica: 0.13, kolor: 0xee4444, x: 0.25, masa: 0.25 },
-  { srednica: 0.05, kolor: 0x4488ee, x: 0.40, masa: 0.08 }
+  { srednica: 0.13, kolor: 0xee4444, x: -0.35, masa: 0.25, kolorNazwa: 'czerwony', rozmiarNazwa: 'duzy' },
+  { srednica: 0.05, kolor: 0xee4444, x: -0.20, masa: 0.08, kolorNazwa: 'czerwony', rozmiarNazwa: 'maly' },
+  { srednica: 0.13, kolor: 0x4488ee, x: -0.05, masa: 0.25, kolorNazwa: 'niebieski', rozmiarNazwa: 'duzy' },
+  { srednica: 0.05, kolor: 0x4488ee, x: 0.10, masa: 0.08, kolorNazwa: 'niebieski', rozmiarNazwa: 'maly' },
+  { srednica: 0.13, kolor: 0xee4444, x: 0.25, masa: 0.25, kolorNazwa: 'czerwony', rozmiarNazwa: 'duzy' },
+  { srednica: 0.05, kolor: 0x4488ee, x: 0.40, masa: 0.08, kolorNazwa: 'niebieski', rozmiarNazwa: 'maly' }
 ]
 
 definicjeKul.forEach((k) => {
@@ -264,20 +337,190 @@ definicjeKul.forEach((k) => {
 
   kula.userData.cialo = cialoKuli
   kula.userData.pozycjaStartowa = pozycjaStartowa.clone()
+  kula.userData.kolor = k.kolorNazwa
+  kula.userData.rozmiar = k.rozmiarNazwa
+  kula.userData.promien = promien
+  kula.userData.czasNaPodlodze = 0
+  kula.userData.czasWZlymPojemniku = 0
+  kula.userData.zaliczona = false
   obiektyKul.push(kula)
 })
 
-function zresetujKule() {
-  obiektyKul.forEach((kula) => {
-    const cialo = kula.userData.cialo
-    const start = kula.userData.pozycjaStartowa
-    cialo.type = CANNON.Body.DYNAMIC
-    cialo.velocity.set(0, 0, 0)
-    cialo.angularVelocity.set(0, 0, 0)
-    cialo.position.set(start.x, start.y, start.z)
-    cialo.quaternion.set(0, 0, 0, 1)
-    cialo.wakeUp()
-  })
+function przywrocKuleNaStol(kula) {
+  const cialo = kula.userData.cialo
+  const start = kula.userData.pozycjaStartowa
+
+  cialo.type = CANNON.Body.DYNAMIC
+  cialo.velocity.set(0, 0, 0)
+  cialo.angularVelocity.set(0, 0, 0)
+  cialo.position.set(start.x, start.y, start.z)
+  cialo.quaternion.set(0, 0, 0, 1)
+  cialo.wakeUp()
+
+  kula.position.copy(start)
+  kula.quaternion.set(0, 0, 0, 1)
+  kula.userData.czasNaPodlodze = 0
+  kula.userData.czasWZlymPojemniku = 0
+  kula.userData.zaliczona = false
+
+  const czyWskazywana =
+    kontroler0.userData.wskazywany === kula || kontroler1.userData.wskazywany === kula
+  kula.material.emissive.setHex(czyWskazywana ? 0x333333 : 0x000000)
+}
+
+function zresetujGre() {
+  if (!graZakonczona) return
+  liczbaBledow = 0
+  graZakonczona = false
+  aktualizujHUD()
+  obiektyKul.forEach((kula) => przywrocKuleNaStol(kula))
+}
+
+// --- UNIKANIE WCHODZENIA TRZYMANEJ KULI W STÓŁ, PODŁOGĘ I POJEMNIKI ---
+function wypchnijKuleZProstopadloscianu(pos, r, minX, maxX, minY, maxY, minZ, maxZ) {
+  const najblizszyX = Math.max(minX, Math.min(pos.x, maxX))
+  const najblizszyY = Math.max(minY, Math.min(pos.y, maxY))
+  const najblizszyZ = Math.max(minZ, Math.min(pos.z, maxZ))
+
+  const dx = pos.x - najblizszyX
+  const dy = pos.y - najblizszyY
+  const dz = pos.z - najblizszyZ
+  const dystansKw = dx * dx + dy * dy + dz * dz
+
+  if (dystansKw >= r * r) return
+
+  if (dystansKw > 1e-8) {
+    const dystans = Math.sqrt(dystansKw)
+    const penetracja = r - dystans
+    pos.x += (dx / dystans) * penetracja
+    pos.y += (dy / dystans) * penetracja
+    pos.z += (dz / dystans) * penetracja
+  } else {
+    // Środek kuli znalazł się wewnątrz bryły -> wypychamy po najkrótszej osi (preferując górę)
+    const penGora = maxY - pos.y + r
+    const penLewo = pos.x - minX + r
+    const penPrawo = maxX - pos.x + r
+    const penPrzod = maxZ - pos.z + r
+    const penTyl = pos.z - minZ + r
+
+    const minPen = Math.min(penGora, penLewo, penPrawo, penPrzod, penTyl)
+    if (minPen === penGora) pos.y = maxY + r
+    else if (minPen === penLewo) pos.x = minX - r
+    else if (minPen === penPrawo) pos.x = maxX + r
+    else if (minPen === penPrzod) pos.z = maxZ + r
+    else pos.z = minZ - r
+  }
+}
+
+function ograniczPozycjeTrzymanejKuli(kula, docelowaPozycja) {
+  const r = kula.userData.promien
+
+  // 1. Nie pozwól wejść pod podłogę
+  if (docelowaPozycja.y < r) {
+    docelowaPozycja.y = r
+  }
+
+  // 2. Nie pozwól wejść w stół (ani od góry w blat, ani z boku)
+  const stolMinX = STOL_POZYCJA.x - STOL_WYMIARY.szer / 2
+  const stolMaxX = STOL_POZYCJA.x + STOL_WYMIARY.szer / 2
+  const stolMinY = STOL_POZYCJA.y - STOL_WYMIARY.wys / 2
+  const stolMaxY = STOL_POZYCJA.y + STOL_WYMIARY.wys / 2
+  const stolMinZ = STOL_POZYCJA.z - STOL_WYMIARY.gleb / 2
+  const stolMaxZ = STOL_POZYCJA.z + STOL_WYMIARY.gleb / 2
+
+  wypchnijKuleZProstopadloscianu(
+    docelowaPozycja,
+    r,
+    stolMinX,
+    stolMaxX,
+    stolMinY,
+    stolMaxY,
+    stolMinZ,
+    stolMaxZ
+  )
+
+  // 3. Nie pozwól wejść w dno ani 4 ścianki żadnego pojemnika
+  for (const pojemnik of obiektyPojemnikow) {
+    const w = pojemnik.userData.wymiary
+    const px = pojemnik.position.x
+    const py = pojemnik.position.y
+    const pz = pojemnik.position.z
+    const g = w.grubosc
+
+    // Dno pojemnika
+    wypchnijKuleZProstopadloscianu(
+      docelowaPozycja,
+      r,
+      px - w.szer / 2,
+      px + w.szer / 2,
+      py,
+      py + g,
+      pz - w.gleb / 2,
+      pz + w.gleb / 2
+    )
+
+    // Ścianka przednia i tylna
+    wypchnijKuleZProstopadloscianu(
+      docelowaPozycja,
+      r,
+      px - w.szer / 2,
+      px + w.szer / 2,
+      py + g,
+      py + w.wys,
+      pz + w.gleb / 2 - g,
+      pz + w.gleb / 2
+    )
+    wypchnijKuleZProstopadloscianu(
+      docelowaPozycja,
+      r,
+      px - w.szer / 2,
+      px + w.szer / 2,
+      py + g,
+      py + w.wys,
+      pz - w.gleb / 2,
+      pz - w.gleb / 2 + g
+    )
+
+    // Ścianka lewa i prawa
+    wypchnijKuleZProstopadloscianu(
+      docelowaPozycja,
+      r,
+      px - w.szer / 2,
+      px - w.szer / 2 + g,
+      py + g,
+      py + w.wys,
+      pz - w.gleb / 2 + g,
+      pz + w.gleb / 2 - g
+    )
+    wypchnijKuleZProstopadloscianu(
+      docelowaPozycja,
+      r,
+      px + w.szer / 2 - g,
+      px + w.szer / 2,
+      py + g,
+      py + w.wys,
+      pz - w.gleb / 2 + g,
+      pz + w.gleb / 2 - g
+    )
+  }
+
+  // 4. Nie pozwól wejść w inne kule leżące na scenie
+  for (const innaKula of obiektyKul) {
+    if (innaKula === kula) continue
+    const minDystans = r + innaKula.userData.promien
+    const dx = docelowaPozycja.x - innaKula.position.x
+    const dy = docelowaPozycja.y - innaKula.position.y
+    const dz = docelowaPozycja.z - innaKula.position.z
+    const distKw = dx * dx + dy * dy + dz * dz
+
+    if (distKw < minDystans * minDystans && distKw > 1e-8) {
+      const dist = Math.sqrt(distKw)
+      const korekta = minDystans - dist
+      docelowaPozycja.x += (dx / dist) * korekta
+      docelowaPozycja.y += (dy / dist) * korekta
+      docelowaPozycja.z += (dz / dist) * korekta
+    }
+  }
 }
 
 // --- KONTROLERY WEBXR + WSKAZYWANIE + CHWYTANIE Z FIZYKĄ ---
@@ -319,20 +562,32 @@ function skonfigurujKontroler(indeks) {
   kontroler.userData.linia = linia
   kontroler.userData.wskazywany = null
   kontroler.userData.trzymany = null
+  kontroler.userData.spustWcisniety = false
+  kontroler.userData.lokalnePrzesuniecieChwytu = new THREE.Vector3()
   kontroler.userData.poprzedniaPozycja = new THREE.Vector3()
   kontroler.userData.predkoscKontrolera = new THREE.Vector3()
 
   kontroler.addEventListener('selectstart', () => {
+    kontroler.userData.spustWcisniety = true
     materialLinii.color.setHex(kolorAktywnyLinii)
+
+    // W goglach VR jednoczesne wciśnięcie obu spustów po końcu gry resetuje rozgrywkę
+    if (
+      graZakonczona &&
+      kontroler0.userData.spustWcisniety &&
+      kontroler1.userData.spustWcisniety
+    ) {
+      zresetujGre()
+    }
   })
 
   kontroler.addEventListener('selectend', () => {
+    kontroler.userData.spustWcisniety = false
     materialLinii.color.setHex(kolorDomyslnyLinii)
   })
 
-  // Chwycenie kuli: przełączenie ciała fizycznego na KINEMATIC
   kontroler.addEventListener('squeezestart', () => {
-    if (kontroler.userData.trzymany !== null) return
+    if (graZakonczona || kontroler.userData.trzymany !== null) return
 
     const obiekt = kontroler.userData.wskazywany
     if (obiekt !== null) {
@@ -346,7 +601,17 @@ function skonfigurujKontroler(indeks) {
       cialo.velocity.set(0, 0, 0)
       cialo.angularVelocity.set(0, 0, 0)
 
-      kontroler.attach(obiekt)
+      obiekt.userData.czasNaPodlodze = 0
+      obiekt.userData.czasWZlymPojemniku = 0
+      obiekt.userData.zaliczona = false
+
+      // Zapamiętujemy lokalne przesunięcie kuli względem kontrolera w chwili chwytu,
+      // ale obiekt zostaje w scenie, aby można było korygować kolizje ze stołem i pojemnikami
+      kontroler.updateMatrixWorld(true)
+      kontroler.userData.lokalnePrzesuniecieChwytu
+        .copy(obiekt.position)
+        .applyMatrix4(kontroler.matrixWorld.clone().invert())
+
       kontroler.userData.trzymany = obiekt
 
       zawibruj(kontroler, 0.5, 50)
@@ -354,28 +619,16 @@ function skonfigurujKontroler(indeks) {
     }
   })
 
-  // Puszczenie kuli: powrót do DYNAMIC i nadanie prędkości rzutu ręki
   kontroler.addEventListener('squeezeend', () => {
     const obiekt = kontroler.userData.trzymany
     if (obiekt !== null) {
-      obiekt.getWorldPosition(roboczyWektorSwiata)
-      obiekt.getWorldQuaternion(roboczyKwaternionSwiata)
-
-      scena.attach(obiekt)
       kontroler.userData.trzymany = null
 
       const cialo = obiekt.userData.cialo
-      cialo.position.set(roboczyWektorSwiata.x, roboczyWektorSwiata.y, roboczyWektorSwiata.z)
-      cialo.quaternion.set(
-        roboczyKwaternionSwiata.x,
-        roboczyKwaternionSwiata.y,
-        roboczyKwaternionSwiata.z,
-        roboczyKwaternionSwiata.w
-      )
+      cialo.position.set(obiekt.position.x, obiekt.position.y, obiekt.position.z)
       cialo.type = CANNON.Body.DYNAMIC
       cialo.wakeUp()
 
-      // Przekazanie prędkości kontrolera pozwala rzucać kulami
       const v = kontroler.userData.predkoscKontrolera
       cialo.velocity.set(v.x, v.y, v.z)
 
@@ -396,11 +649,90 @@ function skonfigurujKontroler(indeks) {
 const kontroler0 = skonfigurujKontroler(0)
 const kontroler1 = skonfigurujKontroler(1)
 
+// --- WALIDACJA POJEMNIKÓW ORAZ CZASU LEŻENIA NA PODŁODZE ---
+const CZAS_POWROTU_ZE_ZLEGO_POJEMNIKA = 3.0 // 3 sekundy
+const CZAS_POWROTU_Z_PODLOGI = 5.0 // 5 sekund
+
+function sprawdzWalidacjeKul(dt) {
+  if (graZakonczona) return
+
+  obiektyKul.forEach((kula) => {
+    if (kontroler0.userData.trzymany === kula || kontroler1.userData.trzymany === kula) {
+      kula.userData.czasNaPodlodze = 0
+      kula.userData.czasWZlymPojemniku = 0
+      return
+    }
+
+    const pos = kula.position
+    const r = kula.userData.promien
+
+    // 1. Sprawdzenie, czy kula znajduje się wewnątrz któregoś z pojemników
+    for (const pojemnik of obiektyPojemnikow) {
+      const w = pojemnik.userData.wymiary
+      const polSzerWew = w.szer / 2 - w.grubosc
+      const polGlebWew = w.gleb / 2 - w.grubosc
+      const dnoY = pojemnik.position.y + w.grubosc
+      const goraY = pojemnik.position.y + w.wys
+
+      const wewnatrzX = Math.abs(pos.x - pojemnik.position.x) <= polSzerWew
+      const wewnatrzZ = Math.abs(pos.z - pojemnik.position.z) <= polGlebWew
+      const wewnatrzY = pos.y >= dnoY && pos.y <= goraY
+
+      if (wewnatrzX && wewnatrzZ && wewnatrzY) {
+        const pasujeKolor = kula.userData.kolor === pojemnik.userData.kolor
+        const pasujeRozmiar = kula.userData.rozmiar === pojemnik.userData.rozmiar
+
+        if (!pasujeKolor || !pasujeRozmiar) {
+          if (kula.userData.czasWZlymPojemniku === 0) {
+            zawibruj(kontroler0, 0.5, 80)
+            zawibruj(kontroler1, 0.5, 80)
+          }
+
+          kula.userData.czasWZlymPojemniku += dt
+          const impuls = Math.floor(kula.userData.czasWZlymPojemniku / 0.2) % 2 === 0
+          kula.material.emissive.setHex(impuls ? 0xaa3300 : 0x220000)
+
+          if (kula.userData.czasWZlymPojemniku >= CZAS_POWROTU_ZE_ZLEGO_POJEMNIKA) {
+            przywrocKuleNaStol(kula)
+
+            // Dodajemy duży X na HUD-zie po powrocie kuli ze złego pojemnika
+            liczbaBledow = Math.min(MAX_BLEDOW, liczbaBledow + 1)
+            if (liczbaBledow >= MAX_BLEDOW) {
+              graZakonczona = true
+            }
+            aktualizujHUD()
+          }
+        } else if (!kula.userData.zaliczona) {
+          kula.userData.zaliczona = true
+          kula.userData.czasWZlymPojemniku = 0
+          kula.material.emissive.setHex(0x113311)
+        }
+        return
+      }
+    }
+
+    if (kula.userData.czasWZlymPojemniku > 0) {
+      kula.userData.czasWZlymPojemniku = 0
+      kula.material.emissive.setHex(0x000000)
+    }
+
+    // 2. Sprawdzenie, czy kula leży na podłodze przez co najmniej 5 sekund
+    if (pos.y <= r + 0.02) {
+      kula.userData.czasNaPodlodze += dt
+      if (kula.userData.czasNaPodlodze >= CZAS_POWROTU_Z_PODLOGI) {
+        przywrocKuleNaStol(kula)
+      }
+    } else {
+      kula.userData.czasNaPodlodze = 0
+    }
+  })
+}
+
 const promien = new THREE.Raycaster()
 const macierzObrotu = new THREE.Matrix4()
 
 function aktualizujWskazywanie(kontroler, obiekty) {
-  if (kontroler.userData.trzymany !== null) {
+  if (kontroler.userData.trzymany !== null || graZakonczona) {
     kontroler.userData.linia.visible = false
     return
   }
@@ -419,15 +751,21 @@ function aktualizujWskazywanie(kontroler, obiekty) {
       const drugiKontroler = kontroler === kontroler0 ? kontroler1 : kontroler0
       if (
         drugiKontroler.userData.wskazywany !== poprzedniWskazywany &&
-        drugiKontroler.userData.trzymany !== poprzedniWskazywany
+        drugiKontroler.userData.trzymany !== poprzedniWskazywany &&
+        poprzedniWskazywany.userData.czasWZlymPojemniku === 0
       ) {
-        poprzedniWskazywany.material.emissive.setHex(0x000000)
+        poprzedniWskazywany.material.emissive.setHex(
+          poprzedniWskazywany.userData.zaliczona ? 0x113311 : 0x000000
+        )
       }
     }
 
     if (nowyWskazywany !== null) {
       const drugiKontroler = kontroler === kontroler0 ? kontroler1 : kontroler0
-      if (drugiKontroler.userData.trzymany !== nowyWskazywany) {
+      if (
+        drugiKontroler.userData.trzymany !== nowyWskazywany &&
+        nowyWskazywany.userData.czasWZlymPojemniku === 0
+      ) {
         nowyWskazywany.material.emissive.setHex(0x333333)
       }
     }
@@ -449,8 +787,8 @@ window.addEventListener('keydown', (e) => {
     console.log('Wywołania rysowania:', renderer.info.render.calls)
     console.log('Trójkąty:', renderer.info.render.triangles)
     console.log('Programy cieniujące:', renderer.info.programs.length)
-  } else if (klawisz === 'r') {
-    zresetujKule()
+  } else if (klawisz === 'r' && graZakonczona) {
+    zresetujGre()
   }
 })
 
@@ -473,12 +811,22 @@ renderer.setAnimationLoop((czas) => {
   aktualizujPredkoscKontrolera(kontroler0, dt)
   aktualizujPredkoscKontrolera(kontroler1, dt)
 
-  // Synchronizacja pozycji trzymanych kul z ciałami kinematycznymi w świecie fizyki
+  // Aktualizacja pozycji trzymanych kul z blokadą przenikania przez stół, podłogę i pojemniki
   ;[kontroler0, kontroler1].forEach((kontroler) => {
     const trzymany = kontroler.userData.trzymany
     if (trzymany !== null) {
-      trzymany.getWorldPosition(roboczyWektorSwiata)
-      trzymany.getWorldQuaternion(roboczyKwaternionSwiata)
+      kontroler.updateMatrixWorld(true)
+      roboczyWektorSwiata
+        .copy(kontroler.userData.lokalnePrzesuniecieChwytu)
+        .applyMatrix4(kontroler.matrixWorld)
+
+      // Wypycha kulę, gdyby ręka próbowała wepchnąć ją w stół, podłogę lub ścianki pojemnika
+      ograniczPozycjeTrzymanejKuli(trzymany, roboczyWektorSwiata)
+
+      trzymany.position.copy(roboczyWektorSwiata)
+      kontroler.getWorldQuaternion(roboczyKwaternionSwiata)
+      trzymany.quaternion.copy(roboczyKwaternionSwiata)
+
       const cialo = trzymany.userData.cialo
       cialo.position.set(roboczyWektorSwiata.x, roboczyWektorSwiata.y, roboczyWektorSwiata.z)
       cialo.quaternion.set(
@@ -506,6 +854,8 @@ renderer.setAnimationLoop((czas) => {
       )
     }
   })
+
+  sprawdzWalidacjeKul(dt)
 
   aktualizujWskazywanie(kontroler0, obiektyKul)
   aktualizujWskazywanie(kontroler1, obiektyKul)
