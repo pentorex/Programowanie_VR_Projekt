@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import * as CANNON from 'cannon-es'
+import * as CANNON from 'https://cdn.jsdelivr.net/npm/cannon-es@0.20.0/dist/cannon-es.js'
 import { VRButton } from 'three/addons/webxr/VRButton.js'
 import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js'
 
@@ -45,7 +45,7 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight)
 })
 
-// --- HUD 3D W LEWYM GÓRNYM ROGU (WIDOCZNY RÓWNIEŻ W GOGLACH VR) ---
+// --- HUD 3D NA ŚRODKU POLA WIDZENIA (WIDOCZNY RÓWNIEŻ W GOGLACH VR) ---
 let liczbaBledow = 0
 const MAX_BLEDOW = 3
 let graZakonczona = false
@@ -62,8 +62,8 @@ const hudMaterial = new THREE.MeshBasicMaterial({
   depthTest: false,
   depthWrite: false
 })
-const hudSiatka = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.16), hudMaterial)
-hudSiatka.position.set(-0.24, 0.18, -0.65) // Lewy górny róg pola widzenia kamery
+const hudSiatka = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.17), hudMaterial)
+hudSiatka.position.set(0, 0.08, -0.65) // Środek pola widzenia kamery
 hudSiatka.renderOrder = 999
 kamera.add(hudSiatka)
 
@@ -76,27 +76,28 @@ function aktualizujHUD() {
   }
 
   // Półprzezroczyste tło panelu
-  hudCtx.fillStyle = 'rgba(15, 15, 22, 0.72)'
+  hudCtx.fillStyle = 'rgba(15, 15, 22, 0.78)'
   hudCtx.beginPath()
   hudCtx.roundRect(12, 12, hudCanvas.width - 24, hudCanvas.height - 24, 18)
   hudCtx.fill()
 
-  // Rysowanie dużych X obok siebie
+  // Rysowanie dużych X wyśrodkowanych obok siebie
   hudCtx.font = 'bold 92px sans-serif'
+  hudCtx.textAlign = 'center'
   hudCtx.textBaseline = 'top'
   hudCtx.fillStyle = '#ff3333'
 
   const znakiX = Array(liczbaBledow).fill('X').join('  ')
-  hudCtx.fillText(znakiX, 34, 24)
+  hudCtx.fillText(znakiX, hudCanvas.width / 2, 24)
 
   if (graZakonczona) {
     hudCtx.font = 'bold 34px sans-serif'
     hudCtx.fillStyle = '#ffffff'
-    hudCtx.fillText('KONIEC GRY!', 34, 132)
+    hudCtx.fillText('KONIEC GRY!', hudCanvas.width / 2, 132)
 
     hudCtx.font = '24px sans-serif'
     hudCtx.fillStyle = '#cccccc'
-    hudCtx.fillText('Klawisz R lub oba spusty = restart', 34, 178)
+    hudCtx.fillText('Klawisz R lub oba spusty = restart', hudCanvas.width / 2, 178)
   }
 
   hudTekstura.needsUpdate = true
@@ -204,10 +205,13 @@ const cialoStolu = new CANNON.Body({
 swiatFizyczny.addBody(cialoStolu)
 
 // --- OTWARTE POJEMNIKI (GRAFIKA + ZŁOŻONE BRYŁY FIZYCZNE) ---
-function utworzPojemnik(szer, wys, gleb, material, pozycja, grubosc = 0.01) {
+function utworzPojemnik(szer, wys, gleb, materialBazowy, pozycja, grubosc = 0.01) {
   const grupa = new THREE.Group()
   grupa.position.copy(pozycja)
   const wysScianki = wys - grubosc
+
+  // Klonujemy materiał dla każdego pojemnika osobno, aby mrugał tylko trafiony pojemnik
+  const material = materialBazowy.clone()
 
   const cialoPojemnika = new CANNON.Body({
     mass: 0,
@@ -272,6 +276,7 @@ function utworzPojemnik(szer, wys, gleb, material, pozycja, grubosc = 0.01) {
   })
 
   grupa.userData.wymiary = { szer, wys, gleb, grubosc }
+  grupa.userData.material = material
   scena.add(grupa)
   swiatFizyczny.addBody(cialoPojemnika)
 
@@ -543,6 +548,24 @@ function zawibruj(kontroler, moc = 0.4, czasMs = 40) {
   }
 }
 
+// 2-krotne zamiganie pojemnika oraz 2 impulsy wibracji kontrolerów
+function sygnalizujPoprawneOdlozenie(pojemnik) {
+  const mat = pojemnik.userData.material
+  const czasyMigniec = [0, 160]
+
+  czasyMigniec.forEach((opoznienie) => {
+    setTimeout(() => {
+      mat.emissive.setHex(0x88ff88)
+      zawibruj(kontroler0, 0.7, 75)
+      zawibruj(kontroler1, 0.7, 75)
+
+      setTimeout(() => {
+        mat.emissive.setHex(0x000000)
+      }, 90)
+    }, opoznienie)
+  })
+}
+
 const roboczyWektorSwiata = new THREE.Vector3()
 const roboczyKwaternionSwiata = new THREE.Quaternion()
 
@@ -706,6 +729,7 @@ function sprawdzWalidacjeKul(dt) {
           kula.userData.zaliczona = true
           kula.userData.czasWZlymPojemniku = 0
           kula.material.emissive.setHex(0x113311)
+          sygnalizujPoprawneOdlozenie(pojemnik)
         }
         return
       }
