@@ -1,22 +1,33 @@
-import { STAN_GRY, KLUCZ_REKORDU } from './config.js'
+import { STAN_GRY, POZIOM_TRUDNOSCI, KLUCZ_REKORDU } from './config.js'
 
-function wczytajRekord() {
+function wczytajRekordy() {
   try {
     const surowe = localStorage.getItem(KLUCZ_REKORDU)
-    return surowe ? JSON.parse(surowe) : null
+    const sparsowane = surowe ? JSON.parse(surowe) : null
+    return {
+      [POZIOM_TRUDNOSCI.LATWY]: sparsowane?.[POZIOM_TRUDNOSCI.LATWY] ?? null,
+      [POZIOM_TRUDNOSCI.TRUDNY]: sparsowane?.[POZIOM_TRUDNOSCI.TRUDNY] ?? null
+    }
   } catch {
-    return null
+    return {
+      [POZIOM_TRUDNOSCI.LATWY]: null,
+      [POZIOM_TRUDNOSCI.TRUDNY]: null
+    }
   }
 }
 
 export const stan = {
   stanGry: STAN_GRY.MENU,
+  poziomTrudnosci: POZIOM_TRUDNOSCI.LATWY,
   liczbaBledow: 0,
   liczbaUpuszczen: 0,
   czasRozgrywki: 0,
+  pozostalyCzas: null,
   czasBonusuStopera: 0,
+  czasKaryStopera: 0,
   czyNowyRekord: false,
-  najlepszyWynik: wczytajRekord()
+  powodPrzegranej: 'bledy',
+  najlepszeWyniki: wczytajRekordy()
 }
 
 export function formatujCzas(sekundy) {
@@ -27,21 +38,24 @@ export function formatujCzas(sekundy) {
   return `${String(min).padStart(2, '0')}:${String(sek).padStart(2, '0')}.${dziesiate}`
 }
 
-export function sformatujTekstRekordu() {
-  if (!stan.najlepszyWynik) {
-    return 'Rekord: --:--.- - 0 - 0 (brak)'
+export function sformatujTekstRekordu(poziom) {
+  const etykieta = poziom === POZIOM_TRUDNOSCI.LATWY ? 'Rekord (Łatwy)' : 'Rekord (Trudny)'
+  const wynik = stan.najlepszeWyniki[poziom]
+  if (!wynik) {
+    return `${etykieta}: --:--.- - 0 - 0 (brak)`
   }
-  return `Rekord: ${formatujCzas(stan.najlepszyWynik.czas)} - ${stan.najlepszyWynik.bledy} - ${stan.najlepszyWynik.upuszczenia}`
+  return `${etykieta}: ${formatujCzas(wynik.czas)} - ${wynik.bledy} - ${wynik.upuszczenia}`
 }
 
 export function zapiszJesliRekord() {
+  const poziom = stan.poziomTrudnosci
   const nowy = {
     czas: Number(stan.czasRozgrywki.toFixed(1)),
     bledy: stan.liczbaBledow,
     upuszczenia: stan.liczbaUpuszczen
   }
 
-  const najlepszy = stan.najlepszyWynik
+  const najlepszy = stan.najlepszeWyniki[poziom]
   const czyLepszy =
     !najlepszy ||
     nowy.bledy < najlepszy.bledy ||
@@ -51,10 +65,11 @@ export function zapiszJesliRekord() {
       nowy.czas < najlepszy.czas)
 
   if (czyLepszy) {
-    stan.najlepszyWynik = nowy
+    stan.najlepszeWyniki[poziom] = nowy
     try {
-      localStorage.setItem(KLUCZ_REKORDU, JSON.stringify(stan.najlepszyWynik))
+      localStorage.setItem(KLUCZ_REKORDU, JSON.stringify(stan.najlepszeWyniki))
     } catch {
+      // Ignoruj brak dostępu do localStorage
     }
     return true
   }

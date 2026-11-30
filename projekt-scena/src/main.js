@@ -1,15 +1,23 @@
 import * as CANNON from 'https://cdn.jsdelivr.net/npm/cannon-es@0.20.0/dist/cannon-es.js'
 import {
   STAN_GRY,
+  POZIOM_TRUDNOSCI,
+  KONFIGURACJA_POZIOMOW,
   STAN_DRONA,
   MAX_BLEDOW,
   CZAS_POWROTU_ZE_ZLEGO_POJEMNIKA,
-  CZAS_POWROTU_Z_PODLOGI
+  CZAS_POWROTU_Z_PODLOGI,
+  KARA_CZASOWA_ZA_BLAD
 } from './config.js'
 import { stan, zapiszJesliRekord } from './state.js'
 import { utworzSwiatFizyczny } from './physics.js'
 import { utworzScene } from './scene.js'
-import { utworzObiektyGry, przywrocKuleNaStol, zresetujEmisjePojemnikow } from './entities.js'
+import {
+  utworzObiektyGry,
+  wylosujUkladKul,
+  przywrocKuleNaStol,
+  zresetujEmisjePojemnikow
+} from './entities.js'
 import { utworzDrona } from './drone.js'
 import { utworzUI } from './ui.js'
 import { utworzKontrolery, zawibruj } from './controllers.js'
@@ -29,18 +37,24 @@ let kontroler0 = null
 let kontroler1 = null
 
 // 2. Funkcje zarządzające cyklem gry
-function rozpocznijNowaGre() {
+function rozpocznijGreNaPoziomie(poziom) {
+  const konfig = KONFIGURACJA_POZIOMOW[poziom]
+
+  stan.poziomTrudnosci = poziom
   stan.liczbaBledow = 0
   stan.liczbaUpuszczen = 0
   stan.czasRozgrywki = 0
+  stan.pozostalyCzas = konfig.limitCzasu
   stan.czasBonusuStopera = 0
+  stan.czasKaryStopera = 0
   stan.czyNowyRekord = false
+  stan.powodPrzegranej = 'bledy'
   stan.stanGry = STAN_GRY.GRA
 
   ui.menuGrupa.visible = false
   zresetujEmisjePojemnikow(obiektyPojemnikow)
   dronSystem.zresetuj()
-  obiektyKul.forEach((kula) => przywrocKuleNaStol(kula, kontroler0, kontroler1))
+  wylosujUkladKul(obiektyKul, konfig.liczbaKul, kontroler0, kontroler1)
   ui.aktualizujHUD()
   ui.aktualizujStoperHUD()
 }
@@ -51,10 +65,12 @@ function wrocDoMenu() {
 
   stan.stanGry = STAN_GRY.MENU
   stan.czasBonusuStopera = 0
+  stan.czasKaryStopera = 0
+  stan.pozostalyCzas = null
   zresetujEmisjePojemnikow(obiektyPojemnikow)
   dronSystem.zresetuj()
   obiektyKul.forEach((kula) => przywrocKuleNaStol(kula, kontroler0, kontroler1))
-  ui.odswiezTloMenu()
+  ui.pokazMenuGlowne()
   ui.menuGrupa.visible = true
   ui.aktualizujHUD()
   ui.aktualizujStoperHUD()
@@ -70,7 +86,7 @@ function wyjdzZGry() {
 
 // 3. Inicjalizacja UI i kontrolerów WebXR
 const ui = utworzUI(scena, kamera, {
-  naStart: rozpocznijNowaGre,
+  naWyborPoziomu: rozpocznijGreNaPoziomie,
   naWyjscie: wyjdzZGry
 })
 
@@ -106,7 +122,9 @@ function sygnalizujPoprawneOdlozenie(pojemnik, czyZBonusem = false) {
 }
 
 function sprawdzWarunekZwyciestwa() {
-  const wszystkieZaliczone = obiektyKul.every((kula) => kula.userData.zaliczona)
+  const aktywneKule = obiektyKul.filter((kula) => kula.userData.aktywna)
+  const wszystkieZaliczone = aktywneKule.every((kula) => kula.userData.zaliczona)
+
   if (wszystkieZaliczone && stan.stanGry === STAN_GRY.GRA) {
     stan.stanGry = STAN_GRY.WYGRANA
     stan.czyNowyRekord = zapiszJesliRekord()
@@ -120,6 +138,8 @@ function sprawdzWalidacjeKul(dt) {
   if (stan.stanGry !== STAN_GRY.GRA) return
 
   obiektyKul.forEach((kula) => {
+    if (!kula.userData.aktywna) return
+
     if (kontroler0.userData.trzymany === kula || kontroler1.userData.trzymany === kula) {
       kula.userData.czasNaPodlodze = 0
       kula.userData.czasWZlymPojemniku = 0
@@ -130,16 +150,21 @@ function sprawdzWalidacjeKul(dt) {
     const r = kula.userData.promien
     const cialo = kula.userData.cialo
 
+    // Zaliczone kule zachowują pełną fizykę DYNAMIC, ale nie mogą wyskoczyć górą z pojemnika
     if (kula.userData.zaliczona) {
-      if (cialo.type !== CANNON.Body.STATIC && cialo.velocity.lengthSquared() < 0.01) {
-        cialo.velocity.set(0, 0, 0)
-        cialo.angularVelocity.set(0, 0, 0)
-        cialo.type = CANNON.Body.STATIC
-        cialo.updateMassProperties()
+      const docelowy = kula.userData.docelowyPojemnik
+      if (docelowy) {
+        const w = docelowy.userData.wymiary
+        const maxY = docelowy.position.y + w.wys - r * 0.5
+        if (cialo.position.y > maxY) {
+          cialo.position.y = maxY
+          if (cialo.velocity.y > 0) cialo.velocity.y = 0
+        }
       }
       return
     }
 
+    // 1. Sprawdzenie, czy kula znajduje się wewnątrz któregoś z pojemników
     for (const pojemnik of obiektyPojemnikow) {
       const w = pojemnik.userData.wymiary
       const polSzerWew = w.szer / 2 - w.grubosc
@@ -169,15 +194,37 @@ function sprawdzWalidacjeKul(dt) {
             przywrocKuleNaStol(kula, kontroler0, kontroler1)
 
             stan.liczbaBledow = Math.min(MAX_BLEDOW, stan.liczbaBledow + 1)
+            stan.czasRozgrywki += KARA_CZASOWA_ZA_BLAD
+            stan.czasBonusuStopera = 0
+            stan.czasKaryStopera = 1.1
+
+            if (stan.pozostalyCzas !== null) {
+              stan.pozostalyCzas = Math.max(0, stan.pozostalyCzas - KARA_CZASOWA_ZA_BLAD)
+            }
+
+            zawibruj(kontroler0, 0.85, 180)
+            zawibruj(kontroler1, 0.85, 180)
+
             if (stan.liczbaBledow >= MAX_BLEDOW) {
+              stan.powodPrzegranej = 'bledy'
+              stan.stanGry = STAN_GRY.PRZEGRANA
+            } else if (stan.pozostalyCzas !== null && stan.pozostalyCzas <= 0) {
+              stan.powodPrzegranej = 'czas'
               stan.stanGry = STAN_GRY.PRZEGRANA
             }
+
+            ui.aktualizujStoperHUD()
             ui.aktualizujHUD()
           }
         } else {
           kula.userData.zaliczona = true
+          kula.userData.docelowyPojemnik = pojemnik
           kula.userData.czasWZlymPojemniku = 0
           kula.material.emissive.setHex(0x114411)
+
+          // Kula pozostaje DYNAMIC, ale szybciej wyhamowuje na dnie pojemnika
+          cialo.linearDamping = 0.75
+          cialo.angularDamping = 0.75
 
           if (kontroler0.userData.wskazywany === kula) kontroler0.userData.wskazywany = null
           if (kontroler1.userData.wskazywany === kula) kontroler1.userData.wskazywany = null
@@ -188,6 +235,10 @@ function sprawdzWalidacjeKul(dt) {
 
           if (czySkanowanyPrzezDrona) {
             stan.czasRozgrywki = Math.max(0, stan.czasRozgrywki - 2.0)
+            if (stan.pozostalyCzas !== null) {
+              stan.pozostalyCzas += 2.0
+            }
+            stan.czasKaryStopera = 0
             stan.czasBonusuStopera = 1.1
             ui.aktualizujStoperHUD()
             dronSystem.przejdzDoStanu(STAN_DRONA.ZMIANA_CELU)
@@ -205,6 +256,7 @@ function sprawdzWalidacjeKul(dt) {
       kula.material.emissive.setHex(0x000000)
     }
 
+    // 2. Sprawdzenie, czy kula spadła na podłogę (zliczanie upuszczeń + powrót po 5 s)
     if (pos.y <= r + 0.02) {
       if (!kula.userData.upuszczenieZliczone) {
         kula.userData.upuszczenieZliczone = true
@@ -234,8 +286,10 @@ window.addEventListener('keydown', (e) => {
     (stan.stanGry === STAN_GRY.WYGRANA || stan.stanGry === STAN_GRY.PRZEGRANA)
   ) {
     wrocDoMenu()
-  } else if (klawisz === 'enter' && stan.stanGry === STAN_GRY.MENU) {
-    rozpocznijNowaGre()
+  } else if (klawisz === '1' && stan.stanGry === STAN_GRY.MENU) {
+    rozpocznijGreNaPoziomie(POZIOM_TRUDNOSCI.LATWY)
+  } else if (klawisz === '2' && stan.stanGry === STAN_GRY.MENU) {
+    rozpocznijGreNaPoziomie(POZIOM_TRUDNOSCI.TRUDNY)
   }
 })
 
@@ -254,6 +308,21 @@ renderer.setAnimationLoop((czas) => {
     if (stan.czasBonusuStopera > 0) {
       stan.czasBonusuStopera = Math.max(0, stan.czasBonusuStopera - dt)
     }
+    if (stan.czasKaryStopera > 0) {
+      stan.czasKaryStopera = Math.max(0, stan.czasKaryStopera - dt)
+    }
+
+    if (stan.pozostalyCzas !== null) {
+      stan.pozostalyCzas = Math.max(0, stan.pozostalyCzas - dt)
+      if (stan.pozostalyCzas <= 0) {
+        stan.powodPrzegranej = 'czas'
+        stan.stanGry = STAN_GRY.PRZEGRANA
+        zawibruj(kontroler0, 0.9, 300)
+        zawibruj(kontroler1, 0.9, 300)
+        ui.aktualizujHUD()
+      }
+    }
+
     ui.aktualizujStoperHUD()
   } else if (ui.stoperSiatka.visible) {
     ui.aktualizujStoperHUD()
@@ -274,6 +343,7 @@ renderer.setAnimationLoop((czas) => {
   swiatFizyczny.step(1 / 72, dt, 3)
 
   obiektyKul.forEach((kula) => {
+    if (!kula.userData.aktywna) return
     if (kontroler0.userData.trzymany !== kula && kontroler1.userData.trzymany !== kula) {
       const cialo = kula.userData.cialo
       kula.position.set(cialo.position.x, cialo.position.y, cialo.position.z)

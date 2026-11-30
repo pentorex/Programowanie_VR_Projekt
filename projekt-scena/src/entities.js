@@ -1,6 +1,15 @@
 import * as THREE from 'three'
 import * as CANNON from 'https://cdn.jsdelivr.net/npm/cannon-es@0.20.0/dist/cannon-es.js'
-import { DEFINICJE_POJEMNIKOW, DEFINICJE_KUL } from './config.js'
+import { DEFINICJE_POJEMNIKOW, PULA_DEFINICJI_KUL, SLOTY_STARTOWE_KUL } from './config.js'
+
+function potasujTablice(tablica) {
+  const kopia = [...tablica]
+  for (let i = kopia.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[kopia[i], kopia[j]] = [kopia[j], kopia[i]]
+  }
+  return kopia
+}
 
 function utworzPojemnik(scena, swiatFizyczny, matFizycznyDomyslny, szer, wys, gleb, materialBazowy, pozycja, grubosc = 0.01) {
   const grupa = new THREE.Group()
@@ -96,14 +105,15 @@ export function utworzObiektyGry(scena, swiatFizyczny, matFizycznyDomyslny, matF
     return pojemnik
   })
 
-  const obiektyKul = DEFINICJE_KUL.map((k) => {
+  const obiektyKul = PULA_DEFINICJI_KUL.map((k, indeks) => {
     const promien = k.srednica / 2
     const kula = new THREE.Mesh(
       new THREE.SphereGeometry(promien, 24, 24),
       new THREE.MeshStandardMaterial({ color: k.kolor, roughness: 0.2 })
     )
 
-    const pozycjaStartowa = new THREE.Vector3(k.x, 0.8 + promien + 0.02, -0.40)
+    const slot = SLOTY_STARTOWE_KUL[indeks]
+    const pozycjaStartowa = new THREE.Vector3(slot.x, 0.8 + promien + 0.02, slot.z)
     kula.position.copy(pozycjaStartowa)
     kula.castShadow = true
     kula.receiveShadow = true
@@ -124,6 +134,7 @@ export function utworzObiektyGry(scena, swiatFizyczny, matFizycznyDomyslny, matF
     kula.userData.kolor = k.kolorNazwa
     kula.userData.rozmiar = k.rozmiarNazwa
     kula.userData.promien = promien
+    kula.userData.aktywna = true
     kula.userData.czasNaPodlodze = 0
     kula.userData.czasWZlymPojemniku = 0
     kula.userData.zaliczona = false
@@ -134,16 +145,57 @@ export function utworzObiektyGry(scena, swiatFizyczny, matFizycznyDomyslny, matF
   return { obiektyPojemnikow, obiektyKul }
 }
 
+// Losuje zestaw `liczbaAktywnychKul` z puli 8 kul oraz przetasowuje ich pozycje startowe na stole
+export function wylosujUkladKul(obiektyKul, liczbaAktywnychKul, kontroler0, kontroler1) {
+  const indeksyKul = potasujTablice(obiektyKul.map((_, i) => i))
+  const wybraneIndeksy = new Set(indeksyKul.slice(0, liczbaAktywnychKul))
+  const wylosowaneSloty = potasujTablice(SLOTY_STARTOWE_KUL)
+
+  let licznikSlotu = 0
+
+  obiektyKul.forEach((kula, idx) => {
+    const czyAktywna = wybraneIndeksy.has(idx)
+    kula.userData.aktywna = czyAktywna
+    kula.visible = czyAktywna
+
+    if (czyAktywna) {
+      const slot = wylosowaneSloty[licznikSlotu++]
+      const r = kula.userData.promien
+      // Drobne losowe przesunięcie ±1.5 cm dla naturalnego ułożenia
+      const losoweDx = (Math.random() - 0.5) * 0.03
+      const losoweDz = (Math.random() - 0.5) * 0.02
+      kula.userData.pozycjaStartowa.set(slot.x + losoweDx, 0.8 + r + 0.02, slot.z + losoweDz)
+      przywrocKuleNaStol(kula, kontroler0, kontroler1)
+    } else {
+      // Nieaktywne kule zamrażamy poza sceną, aby nie brały udziału w fizyce
+      const cialo = kula.userData.cialo
+      cialo.velocity.set(0, 0, 0)
+      cialo.angularVelocity.set(0, 0, 0)
+      cialo.type = CANNON.Body.STATIC
+      cialo.position.set(0, -10 - idx, 0)
+      cialo.updateMassProperties()
+
+      kula.position.set(0, -10 - idx, 0)
+      kula.userData.zaliczona = true
+    }
+  })
+}
+
 export function przywrocKuleNaStol(kula, kontroler0, kontroler1) {
+  if (!kula.userData.aktywna) return
+
   const cialo = kula.userData.cialo
   const start = kula.userData.pozycjaStartowa
 
   cialo.type = CANNON.Body.DYNAMIC
+  cialo.updateMassProperties()
   cialo.velocity.set(0, 0, 0)
   cialo.angularVelocity.set(0, 0, 0)
   cialo.position.set(start.x, start.y, start.z)
   cialo.quaternion.set(0, 0, 0, 1)
   cialo.wakeUp()
+  cialo.linearDamping = 0.2
+  cialo.angularDamping = 0.3
 
   kula.position.copy(start)
   kula.quaternion.set(0, 0, 0, 1)
@@ -151,6 +203,7 @@ export function przywrocKuleNaStol(kula, kontroler0, kontroler1) {
   kula.userData.czasWZlymPojemniku = 0
   kula.userData.zaliczona = false
   kula.userData.upuszczenieZliczone = false
+  kula.userData.docelowyPojemnik = null
 
   const czyWskazywana =
     kontroler0?.userData.wskazywany === kula || kontroler1?.userData.wskazywany === kula

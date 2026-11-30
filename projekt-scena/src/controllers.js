@@ -75,7 +75,7 @@ export function utworzKontrolery(scena, renderer, kamera, { obiektyKul, obiektyP
       if (stan.stanGry !== STAN_GRY.GRA || kontroler.userData.trzymany !== null) return
 
       const obiekt = kontroler.userData.wskazywany
-      if (obiekt !== null && !obiekt.userData.zaliczona) {
+      if (obiekt !== null && obiekt.userData.aktywna && !obiekt.userData.zaliczona) {
         const drugi = kontrolery[1 - indeks]
         if (drugi?.userData.trzymany === obiekt) {
           drugi.userData.trzymany = null
@@ -136,7 +136,6 @@ export function utworzKontrolery(scena, renderer, kamera, { obiektyKul, obiektyP
   const roboczyKwaternionSwiata = new THREE.Quaternion()
   const myszNDC = new THREE.Vector2()
 
-  // Obsługa myszy w menu na monitorze (bez gogli VR)
   window.addEventListener('pointerdown', (e) => {
     if (stan.stanGry !== STAN_GRY.MENU || renderer.xr.isPresenting) return
     myszNDC.x = (e.clientX / window.innerWidth) * 2 - 1
@@ -161,6 +160,8 @@ export function utworzKontrolery(scena, renderer, kamera, { obiektyKul, obiektyP
   }
 
   function aktualizujTrzymaneObiekty() {
+    const aktywneKule = obiektyKul.filter((k) => k.userData.aktywna)
+
     kontrolery.forEach((kontroler) => {
       const trzymany = kontroler.userData.trzymany
       if (trzymany !== null) {
@@ -169,7 +170,7 @@ export function utworzKontrolery(scena, renderer, kamera, { obiektyKul, obiektyP
           .copy(kontroler.userData.lokalnePrzesuniecieChwytu)
           .applyMatrix4(kontroler.matrixWorld)
 
-        ograniczPozycjeTrzymanejKuli(trzymany, roboczyWektorSwiata, obiektyPojemnikow, obiektyKul)
+        ograniczPozycjeTrzymanejKuli(trzymany, roboczyWektorSwiata, obiektyPojemnikow, aktywneKule)
 
         trzymany.position.copy(roboczyWektorSwiata)
         kontroler.getWorldQuaternion(roboczyKwaternionSwiata)
@@ -230,7 +231,7 @@ export function utworzKontrolery(scena, renderer, kamera, { obiektyKul, obiektyP
       promien.ray.origin.setFromMatrixPosition(kontroler.matrixWorld)
       promien.ray.direction.set(0, 0, -1).applyMatrix4(macierzObrotu)
 
-      const dostepneKule = obiektyKul.filter((k) => !k.userData.zaliczona)
+      const dostepneKule = obiektyKul.filter((k) => k.userData.aktywna && !k.userData.zaliczona)
       const trafienia = promien.intersectObjects(dostepneKule, false)
       const nowyWskazywany = trafienia.length > 0 ? trafienia[0].object : null
       const poprzedniWskazywany = kontroler.userData.wskazywany

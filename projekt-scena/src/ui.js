@@ -1,8 +1,15 @@
 import * as THREE from 'three'
-import { STAN_GRY } from './config.js'
+import { STAN_GRY, POZIOM_TRUDNOSCI } from './config.js'
 import { stan, formatujCzas, sformatujTekstRekordu } from './state.js'
 
+const EKRAN_MENU = {
+  GLOWNE: 'GLOWNE',
+  POZIOMY: 'POZIOMY'
+}
+
 export function utworzUI(scena, kamera, akcjeMenu) {
+  let aktualnyEkranMenu = EKRAN_MENU.GLOWNE
+
   // --- PANEL MENU GŁÓWNEGO 3D ---
   const menuGrupa = new THREE.Group()
   menuGrupa.position.set(0, 1.38, -1.05)
@@ -10,21 +17,23 @@ export function utworzUI(scena, kamera, akcjeMenu) {
 
   const menuCanvas = document.createElement('canvas')
   menuCanvas.width = 960
-  menuCanvas.height = 540
+  menuCanvas.height = 560
   const menuCtx = menuCanvas.getContext('2d')
   const menuTekstura = new THREE.CanvasTexture(menuCanvas)
 
   const menuTloSiatka = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.96, 0.54),
+    new THREE.PlaneGeometry(0.96, 0.56),
     new THREE.MeshBasicMaterial({ map: menuTekstura, transparent: true })
   )
   menuGrupa.add(menuTloSiatka)
 
-  const przyciskiMenu = []
+  const przyciskiGlowne = []
+  const przyciskiPoziomow = []
+  const aktywnePrzyciskiMenu = []
 
-  function utworzPrzyciskMenu(etykieta, kolorTla, kolorHover, yLokalne, akcja) {
+  function utworzPrzyciskMenu(etykieta, kolorTla, kolorHover, yLokalne, akcja, docelowaLista) {
     const canvas = document.createElement('canvas')
-    canvas.width = 512
+    canvas.width = 560
     canvas.height = 128
     const ctx = canvas.getContext('2d')
     const tekstura = new THREE.CanvasTexture(canvas)
@@ -40,7 +49,7 @@ export function utworzUI(scena, kamera, akcjeMenu) {
       ctx.strokeStyle = '#ffffff'
       ctx.stroke()
 
-      ctx.font = 'bold 48px sans-serif'
+      ctx.font = 'bold 42px sans-serif'
       ctx.fillStyle = '#ffffff'
       ctx.textAlign = 'center'
       ctx.textBaseline = 'middle'
@@ -51,7 +60,7 @@ export function utworzUI(scena, kamera, akcjeMenu) {
     rysuj(false)
 
     const siatka = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.44, 0.11),
+      new THREE.PlaneGeometry(0.48, 0.105),
       new THREE.MeshBasicMaterial({ map: tekstura, transparent: true })
     )
     siatka.position.set(0, yLokalne, 0.01)
@@ -60,8 +69,29 @@ export function utworzUI(scena, kamera, akcjeMenu) {
     siatka.userData.najechany = false
 
     menuGrupa.add(siatka)
-    przyciskiMenu.push(siatka)
+    docelowaLista.push(siatka)
     return siatka
+  }
+
+  function przelaczEkranMenu(nowyEkran) {
+    aktualnyEkranMenu = nowyEkran
+    aktywnePrzyciskiMenu.length = 0
+
+    przyciskiGlowne.forEach((b) => {
+      b.visible = nowyEkran === EKRAN_MENU.GLOWNE
+      b.userData.najechany = false
+      b.userData.rysuj(false)
+      if (b.visible) aktywnePrzyciskiMenu.push(b)
+    })
+
+    przyciskiPoziomow.forEach((b) => {
+      b.visible = nowyEkran === EKRAN_MENU.POZIOMY
+      b.userData.najechany = false
+      b.userData.rysuj(false)
+      if (b.visible) aktywnePrzyciskiMenu.push(b)
+    })
+
+    odswiezTloMenu()
   }
 
   function odswiezTloMenu() {
@@ -76,36 +106,87 @@ export function utworzUI(scena, kamera, akcjeMenu) {
     menuCtx.strokeStyle = '#4488ee'
     menuCtx.stroke()
 
-    menuCtx.font = 'bold 54px sans-serif'
+    menuCtx.font = 'bold 52px sans-serif'
     menuCtx.fillStyle = '#ffffff'
     menuCtx.textAlign = 'center'
     menuCtx.textBaseline = 'top'
-    menuCtx.fillText('SORTOWANIE KUL VR', menuCanvas.width / 2, 46)
+    menuCtx.fillText('SORTOWANIE KUL VR', menuCanvas.width / 2, 40)
 
     menuCtx.font = '25px sans-serif'
     menuCtx.fillStyle = '#b8c4d8'
-    menuCtx.fillText('Trafienie w podświetlony przez drona pojemnik = -2.0s', menuCanvas.width / 2, 114)
 
-    menuCtx.font = 'bold 28px sans-serif'
-    menuCtx.fillStyle = '#00ffcc'
-    menuCtx.fillText(sformatujTekstRekordu(), menuCanvas.width / 2, 446)
+    if (aktualnyEkranMenu === EKRAN_MENU.GLOWNE) {
+      menuCtx.fillText('Trafienie w podświetlony przez drona pojemnik = -2.0s', menuCanvas.width / 2, 106)
+
+      // Dwa osobne rekordy poniżej przycisku WYJŚCIE
+      menuCtx.font = 'bold 26px sans-serif'
+      menuCtx.fillStyle = '#44ff88'
+      menuCtx.fillText(sformatujTekstRekordu(POZIOM_TRUDNOSCI.LATWY), menuCanvas.width / 2, 434)
+
+      menuCtx.fillStyle = '#ffaa44'
+      menuCtx.fillText(sformatujTekstRekordu(POZIOM_TRUDNOSCI.TRUDNY), menuCanvas.width / 2, 476)
+    } else {
+      menuCtx.fillText('Wybierz poziom trudności rozgrywki', menuCanvas.width / 2, 106)
+    }
 
     menuTekstura.needsUpdate = true
   }
 
-  utworzPrzyciskMenu('START', '#1f7a3f', '#2ba857', 0.03, akcjeMenu.naStart)
-  utworzPrzyciskMenu('WYJŚCIE', '#8f2424', '#c43333', -0.11, akcjeMenu.naWyjscie)
-  odswiezTloMenu()
+  // Przyciski ekranu głównego
+  utworzPrzyciskMenu(
+    'START',
+    '#1f7a3f',
+    '#2ba857',
+    0.045,
+    () => przelaczEkranMenu(EKRAN_MENU.POZIOMY),
+    przyciskiGlowne
+  )
+  utworzPrzyciskMenu(
+    'WYJŚCIE',
+    '#8f2424',
+    '#c43333',
+    -0.085,
+    akcjeMenu.naWyjscie,
+    przyciskiGlowne
+  )
+
+  // Przyciski ekranu wyboru poziomu trudności
+  utworzPrzyciskMenu(
+    'ŁATWY (6 kul)',
+    '#1f7a3f',
+    '#2ba857',
+    0.075,
+    () => akcjeMenu.naWyborPoziomu(POZIOM_TRUDNOSCI.LATWY),
+    przyciskiPoziomow
+  )
+  utworzPrzyciskMenu(
+    'TRUDNY (8 kul / 45s)',
+    '#b35900',
+    '#e07000',
+    -0.055,
+    () => akcjeMenu.naWyborPoziomu(POZIOM_TRUDNOSCI.TRUDNY),
+    przyciskiPoziomow
+  )
+  utworzPrzyciskMenu(
+    'POWRÓT',
+    '#3b4458',
+    '#52607a',
+    -0.185,
+    () => przelaczEkranMenu(EKRAN_MENU.GLOWNE),
+    przyciskiPoziomow
+  )
+
+  przelaczEkranMenu(EKRAN_MENU.GLOWNE)
 
   // --- HUD 3D NA ŚRODKU POLA WIDZENIA ---
   const hudCanvas = document.createElement('canvas')
   hudCanvas.width = 760
-  hudCanvas.height = 340
+  hudCanvas.height = 350
   const hudCtx = hudCanvas.getContext('2d')
   const hudTekstura = new THREE.CanvasTexture(hudCanvas)
 
   const hudSiatka = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.52, 0.23),
+    new THREE.PlaneGeometry(0.52, 0.24),
     new THREE.MeshBasicMaterial({
       map: hudTekstura,
       transparent: true,
@@ -117,7 +198,7 @@ export function utworzUI(scena, kamera, akcjeMenu) {
   hudSiatka.renderOrder = 999
   kamera.add(hudSiatka)
 
-  // --- STOPER W PRAWYM GÓRNYM ROGU ---
+  // --- STOPER / LICZNIK CZASU W PRAWYM GÓRNYM ROGU ---
   const stoperCanvas = document.createElement('canvas')
   stoperCanvas.width = 360
   stoperCanvas.height = 110
@@ -148,26 +229,48 @@ export function utworzUI(scena, kamera, akcjeMenu) {
     }
 
     stoperSiatka.visible = true
+    const czyTrybOdliczania = stan.pozostalyCzas !== null
+    const wyswietlanyCzas = czyTrybOdliczania ? stan.pozostalyCzas : stan.czasRozgrywki
+    const maloCzasu = czyTrybOdliczania && stan.pozostalyCzas <= 10.0
     const bonusAktywny = stan.czasBonusuStopera > 0
-    const tekstCzasu = bonusAktywny ? '-2.0s!' : formatujCzas(stan.czasRozgrywki)
-    const klucz = `${tekstCzasu}_${bonusAktywny}`
+    const karaAktywna = stan.czasKaryStopera > 0
 
+    let tekstCzasu = formatujCzas(wyswietlanyCzas)
+    if (karaAktywna) {
+      tekstCzasu = czyTrybOdliczania ? '-5.0s!' : '+5.0s!'
+    } else if (bonusAktywny) {
+      tekstCzasu = czyTrybOdliczania ? '+2.0s!' : '-2.0s!'
+    }
+
+    const klucz = `${tekstCzasu}_${bonusAktywny}_${karaAktywna}_${maloCzasu}`
     if (klucz === ostatniKluczStopera) return
     ostatniKluczStopera = klucz
 
     stoperCtx.clearRect(0, 0, stoperCanvas.width, stoperCanvas.height)
 
-    stoperCtx.fillStyle = bonusAktywny ? 'rgba(60, 48, 10, 0.85)' : 'rgba(15, 15, 22, 0.72)'
+    stoperCtx.fillStyle = karaAktywna || maloCzasu
+      ? 'rgba(75, 14, 14, 0.88)'
+      : bonusAktywny
+        ? 'rgba(60, 48, 10, 0.85)'
+        : 'rgba(15, 15, 22, 0.72)'
     stoperCtx.beginPath()
     stoperCtx.roundRect(8, 8, stoperCanvas.width - 16, stoperCanvas.height - 16, 18)
     stoperCtx.fill()
 
     stoperCtx.lineWidth = 3
-    stoperCtx.strokeStyle = bonusAktywny ? '#ffcc00' : 'rgba(0, 255, 204, 0.6)'
+    stoperCtx.strokeStyle = karaAktywna || maloCzasu
+      ? '#ff4444'
+      : bonusAktywny
+        ? '#ffcc00'
+        : 'rgba(0, 255, 204, 0.6)'
     stoperCtx.stroke()
 
     stoperCtx.font = 'bold 46px monospace'
-    stoperCtx.fillStyle = bonusAktywny ? '#ffdd44' : '#00ffcc'
+    stoperCtx.fillStyle = karaAktywna || maloCzasu
+      ? '#ff5555'
+      : bonusAktywny
+        ? '#ffdd44'
+        : '#00ffcc'
     stoperCtx.textAlign = 'center'
     stoperCtx.textBaseline = 'middle'
     stoperCtx.fillText(tekstCzasu, stoperCanvas.width / 2, stoperCanvas.height / 2 + 2)
@@ -217,50 +320,57 @@ export function utworzUI(scena, kamera, akcjeMenu) {
     hudCtx.textAlign = 'center'
     hudCtx.textBaseline = 'top'
 
+    const etykietaPoziomu =
+      stan.poziomTrudnosci === POZIOM_TRUDNOSCI.LATWY ? 'POZIOM ŁATWY' : 'POZIOM TRUDNY'
+
     if (stan.stanGry === STAN_GRY.WYGRANA) {
-      hudCtx.font = 'bold 46px sans-serif'
+      hudCtx.font = 'bold 42px sans-serif'
       hudCtx.fillStyle = '#44ff88'
       hudCtx.fillText(
-        stan.czyNowyRekord ? 'ZWYCIĘSTWO! - NOWY REKORD' : 'ZWYCIĘSTWO!',
+        stan.czyNowyRekord ? 'ZWYCIĘSTWO! - NOWY REKORD' : `ZWYCIĘSTWO! (${etykietaPoziomu})`,
         hudCanvas.width / 2,
-        30
+        28
       )
 
-      hudCtx.font = 'bold 28px sans-serif'
+      hudCtx.font = 'bold 27px sans-serif'
       hudCtx.fillStyle = '#ffffff'
       hudCtx.fillText(
         `Czas: ${formatujCzas(stan.czasRozgrywki)}   |   Błędy: ${stan.liczbaBledow}   |   Upuszczenia: ${stan.liczbaUpuszczen}`,
         hudCanvas.width / 2,
-        106
+        102
       )
 
       hudCtx.font = '24px sans-serif'
       hudCtx.fillStyle = '#00ffcc'
-      hudCtx.fillText(sformatujTekstRekordu(), hudCanvas.width / 2, 164)
+      hudCtx.fillText(sformatujTekstRekordu(stan.poziomTrudnosci), hudCanvas.width / 2, 162)
 
       hudCtx.font = '24px sans-serif'
       hudCtx.fillStyle = '#cccccc'
-      hudCtx.fillText('Klawisz R lub oba spusty = powrót do menu', hudCanvas.width / 2, 238)
+      hudCtx.fillText('Klawisz R lub oba spusty = powrót do menu', hudCanvas.width / 2, 240)
     } else {
-      hudCtx.font = 'bold 74px sans-serif'
+      hudCtx.font = 'bold 64px sans-serif'
       hudCtx.fillStyle = '#ff3333'
-      hudCtx.fillText('X  X  X', hudCanvas.width / 2, 26)
+      hudCtx.fillText(
+        stan.powodPrzegranej === 'czas' ? 'CZAS MINĄŁ!' : 'X  X  X',
+        hudCanvas.width / 2,
+        28
+      )
 
-      hudCtx.font = 'bold 38px sans-serif'
+      hudCtx.font = 'bold 36px sans-serif'
       hudCtx.fillStyle = '#ffffff'
-      hudCtx.fillText('KONIEC GRY!', hudCanvas.width / 2, 118)
+      hudCtx.fillText(`KONIEC GRY! (${etykietaPoziomu})`, hudCanvas.width / 2, 114)
 
       hudCtx.font = '24px sans-serif'
       hudCtx.fillStyle = '#b8c4d8'
       hudCtx.fillText(
         `Czas: ${formatujCzas(stan.czasRozgrywki)}  |  Upuszczenia: ${stan.liczbaUpuszczen}`,
         hudCanvas.width / 2,
-        176
+        174
       )
 
       hudCtx.font = '24px sans-serif'
       hudCtx.fillStyle = '#cccccc'
-      hudCtx.fillText('Klawisz R lub oba spusty = powrót do menu', hudCanvas.width / 2, 238)
+      hudCtx.fillText('Klawisz R lub oba spusty = powrót do menu', hudCanvas.width / 2, 240)
     }
 
     hudTekstura.needsUpdate = true
@@ -270,8 +380,9 @@ export function utworzUI(scena, kamera, akcjeMenu) {
 
   return {
     menuGrupa,
-    przyciskiMenu,
+    przyciskiMenu: aktywnePrzyciskiMenu,
     stoperSiatka,
+    pokazMenuGlowne: () => przelaczEkranMenu(EKRAN_MENU.GLOWNE),
     odswiezTloMenu,
     aktualizujHUD,
     aktualizujStoperHUD
