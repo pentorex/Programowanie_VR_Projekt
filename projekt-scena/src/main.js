@@ -15,6 +15,7 @@ import { utworzScene } from './scene.js'
 import {
   utworzObiektyGry,
   wylosujUkladKul,
+  aktualizujOrbitujaceKule,
   przywrocKuleNaStol,
   zresetujEmisjePojemnikow
 } from './entities.js'
@@ -24,7 +25,10 @@ import { utworzKontrolery, zawibruj } from './controllers.js'
 
 // 1. Inicjalizacja fizyki, sceny oraz obiektów 3D
 const { swiatFizyczny, matFizycznyDomyslny, matFizycznyKula } = utworzSwiatFizyczny()
-const { scena, kamera, renderer } = utworzScene(swiatFizyczny, matFizycznyDomyslny)
+const { scena, kamera, renderer, wylosujMotywSceny } = utworzScene(
+  swiatFizyczny,
+  matFizycznyDomyslny
+)
 const { obiektyPojemnikow, obiektyKul } = utworzObiektyGry(
   scena,
   swiatFizyczny,
@@ -51,10 +55,12 @@ function rozpocznijGreNaPoziomie(poziom) {
   stan.powodPrzegranej = 'bledy'
   stan.stanGry = STAN_GRY.GRA
 
+  wylosujMotywSceny()
+
   ui.menuGrupa.visible = false
   zresetujEmisjePojemnikow(obiektyPojemnikow)
   dronSystem.zresetuj()
-  wylosujUkladKul(obiektyKul, konfig.liczbaKul, kontroler0, kontroler1)
+  wylosujUkladKul(obiektyKul, konfig.liczbaKul, kontroler0, kontroler1, poziom)
   ui.aktualizujHUD()
   ui.aktualizujStoperHUD()
 }
@@ -69,7 +75,11 @@ function wrocDoMenu() {
   stan.pozostalyCzas = null
   zresetujEmisjePojemnikow(obiektyPojemnikow)
   dronSystem.zresetuj()
-  obiektyKul.forEach((kula) => przywrocKuleNaStol(kula, kontroler0, kontroler1))
+  obiektyKul.forEach((kula) => {
+    kula.userData.trybOrbitalny = false
+    kula.userData.naOrbicie = false
+    przywrocKuleNaStol(kula, kontroler0, kontroler1)
+  })
   ui.pokazMenuGlowne()
   ui.menuGrupa.visible = true
   ui.aktualizujHUD()
@@ -138,7 +148,7 @@ function sprawdzWalidacjeKul(dt) {
   if (stan.stanGry !== STAN_GRY.GRA) return
 
   obiektyKul.forEach((kula) => {
-    if (!kula.userData.aktywna) return
+    if (!kula.userData.aktywna || kula.userData.naOrbicie) return
 
     if (kontroler0.userData.trzymany === kula || kontroler1.userData.trzymany === kula) {
       kula.userData.czasNaPodlodze = 0
@@ -222,7 +232,6 @@ function sprawdzWalidacjeKul(dt) {
           kula.userData.czasWZlymPojemniku = 0
           kula.material.emissive.setHex(0x114411)
 
-          // Kula pozostaje DYNAMIC, ale szybciej wyhamowuje na dnie pojemnika
           cialo.linearDamping = 0.75
           cialo.angularDamping = 0.75
 
@@ -330,6 +339,10 @@ renderer.setAnimationLoop((czas) => {
 
   dronSystem.aktualizuj(dt, czasSek)
 
+  if (stan.stanGry === STAN_GRY.GRA) {
+    aktualizujOrbitujaceKule(obiektyKul, dt, czasSek, kontroler0, kontroler1)
+  }
+
   if (stan.stanGry === STAN_GRY.WYGRANA) {
     const fazaMigniecia = Math.floor(czasSek / 0.5) % 2 === 0
     const kolorEmisji = fazaMigniecia ? 0x66ff88 : 0x000000
@@ -343,7 +356,7 @@ renderer.setAnimationLoop((czas) => {
   swiatFizyczny.step(1 / 72, dt, 3)
 
   obiektyKul.forEach((kula) => {
-    if (!kula.userData.aktywna) return
+    if (!kula.userData.aktywna || kula.userData.naOrbicie) return
     if (kontroler0.userData.trzymany !== kula && kontroler1.userData.trzymany !== kula) {
       const cialo = kula.userData.cialo
       kula.position.set(cialo.position.x, cialo.position.y, cialo.position.z)

@@ -358,7 +358,7 @@ export function utworzUI(scena, kamera, akcjeMenu) {
 
       hudCtx.font = 'bold 36px sans-serif'
       hudCtx.fillStyle = '#ffffff'
-      hudCtx.fillText(`KONIEC GRY! (${etykietaPoziomu})`, hudCanvas.width / 2, 114)
+      hudCtx.fillText(`KONIEC GRY!`, hudCanvas.width / 2, 114)
 
       hudCtx.font = '24px sans-serif'
       hudCtx.fillStyle = '#b8c4d8'
