@@ -45,14 +45,178 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight)
 })
 
-// --- HUD 3D NA ŚRODKU POLA WIDZENIA (WIDOCZNY RÓWNIEŻ W GOGLACH VR) ---
-let liczbaBledow = 0
-const MAX_BLEDOW = 3
-let graZakonczona = false
+// --- STANY GRY, STATYSTYKI I REKORD (LOCALSTORAGE) ---
+const STAN_GRY = {
+  MENU: 'MENU',
+  GRA: 'GRA',
+  WYGRANA: 'WYGRANA',
+  PRZEGRANA: 'PRZEGRANA'
+}
 
+let stanGry = STAN_GRY.MENU
+let liczbaBledow = 0
+let liczbaUpuszczen = 0
+let czasRozgrywki = 0
+const MAX_BLEDOW = 3
+const KLUCZ_REKORDU = 'vr_sortowanie_kul_rekord_v1'
+
+function wczytajRekord() {
+  try {
+    const surowe = localStorage.getItem(KLUCZ_REKORDU)
+    return surowe ? JSON.parse(surowe) : null
+  } catch {
+    return null
+  }
+}
+
+let najlepszyWynik = wczytajRekord()
+
+function formatujCzas(sekundy) {
+  const min = Math.floor(sekundy / 60)
+  const sek = Math.floor(sekundy % 60)
+  const dziesiate = Math.floor((sekundy * 10) % 10)
+  return `${String(min).padStart(2, '0')}:${String(sek).padStart(2, '0')}.${dziesiate}`
+}
+
+function sformatujTekstRekordu() {
+  if (!najlepszyWynik) {
+    return 'Rekord: --:--.- - 0 - 0 (brak)'
+  }
+  return `Rekord: ${formatujCzas(najlepszyWynik.czas)} - ${najlepszyWynik.bledy} - ${najlepszyWynik.upuszczenia}`
+}
+
+function zapiszJesliRekord() {
+  const nowy = {
+    czas: Number(czasRozgrywki.toFixed(1)),
+    bledy: liczbaBledow,
+    upuszczenia: liczbaUpuszczen
+  }
+
+  const czyLepszy =
+    !najlepszyWynik ||
+    nowy.bledy < najlepszyWynik.bledy ||
+    (nowy.bledy === najlepszyWynik.bledy && nowy.upuszczenia < najlepszyWynik.upuszczenia) ||
+    (nowy.bledy === najlepszyWynik.bledy &&
+      nowy.upuszczenia === najlepszyWynik.upuszczenia &&
+      nowy.czas < najlepszyWynik.czas)
+
+  if (czyLepszy) {
+    najlepszyWynik = nowy
+    try {
+      localStorage.setItem(KLUCZ_REKORDU, JSON.stringify(najlepszyWynik))
+    } catch {
+      // Ignoruj brak dostępu do localStorage
+    }
+    return true
+  }
+  return false
+}
+
+// --- PANEL MENU GŁÓWNEGO W PRZESTRZENI 3D (START + WYJŚCIE + REKORD) ---
+const menuGrupa = new THREE.Group()
+menuGrupa.position.set(0, 1.38, -1.05)
+scena.add(menuGrupa)
+
+const menuCanvas = document.createElement('canvas')
+menuCanvas.width = 960
+menuCanvas.height = 540
+const menuCtx = menuCanvas.getContext('2d')
+const menuTekstura = new THREE.CanvasTexture(menuCanvas)
+
+const menuTloSiatka = new THREE.Mesh(
+  new THREE.PlaneGeometry(0.96, 0.54),
+  new THREE.MeshBasicMaterial({ map: menuTekstura, transparent: true })
+)
+menuGrupa.add(menuTloSiatka)
+
+const przyciskiMenu = []
+
+function utworzPrzyciskMenu(etykieta, kolorTla, kolorHover, yLokalne, akcja) {
+  const canvas = document.createElement('canvas')
+  canvas.width = 512
+  canvas.height = 128
+  const ctx = canvas.getContext('2d')
+  const tekstura = new THREE.CanvasTexture(canvas)
+
+  function rysuj(najechany) {
+    ctx.clearRect(0, 0, canvas.width, canvas.height)
+    ctx.fillStyle = najechany ? kolorHover : kolorTla
+    ctx.beginPath()
+    ctx.roundRect(8, 8, canvas.width - 16, canvas.height - 16, 22)
+    ctx.fill()
+
+    ctx.lineWidth = 5
+    ctx.strokeStyle = '#ffffff'
+    ctx.stroke()
+
+    ctx.font = 'bold 48px sans-serif'
+    ctx.fillStyle = '#ffffff'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(etykieta, canvas.width / 2, canvas.height / 2)
+    tekstura.needsUpdate = true
+  }
+
+  rysuj(false)
+
+  const siatka = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.44, 0.11),
+    new THREE.MeshBasicMaterial({ map: tekstura, transparent: true })
+  )
+  siatka.position.set(0, yLokalne, 0.01)
+  siatka.userData.rysuj = rysuj
+  siatka.userData.akcja = akcja
+  siatka.userData.najechany = false
+
+  menuGrupa.add(siatka)
+  przyciskiMenu.push(siatka)
+  return siatka
+}
+
+function odswiezTloMenu() {
+  menuCtx.clearRect(0, 0, menuCanvas.width, menuCanvas.height)
+
+  menuCtx.fillStyle = 'rgba(16, 18, 28, 0.92)'
+  menuCtx.beginPath()
+  menuCtx.roundRect(16, 16, menuCanvas.width - 32, menuCanvas.height - 32, 28)
+  menuCtx.fill()
+
+  menuCtx.lineWidth = 4
+  menuCtx.strokeStyle = '#4488ee'
+  menuCtx.stroke()
+
+  menuCtx.font = 'bold 54px sans-serif'
+  menuCtx.fillStyle = '#ffffff'
+  menuCtx.textAlign = 'center'
+  menuCtx.textBaseline = 'top'
+  menuCtx.fillText('SORTOWANIE KUL VR', menuCanvas.width / 2, 46)
+
+  menuCtx.font = '26px sans-serif'
+  menuCtx.fillStyle = '#b8c4d8'
+  menuCtx.fillText('Dopasuj kolor i rozmiar kul do pojemników', menuCanvas.width / 2, 114)
+
+  // Pasek rekordu poniżej przycisków START oraz WYJŚCIE
+  menuCtx.font = 'bold 28px sans-serif'
+  menuCtx.fillStyle = '#00ffcc'
+  menuCtx.fillText(sformatujTekstRekordu(), menuCanvas.width / 2, 446)
+
+  menuTekstura.needsUpdate = true
+}
+
+utworzPrzyciskMenu('START', '#1f7a3f', '#2ba857', 0.03, () => {
+  rozpocznijNowaGre()
+})
+
+utworzPrzyciskMenu('WYJŚCIE', '#8f2424', '#c43333', -0.11, () => {
+  wyjdzZGry()
+})
+
+odswiezTloMenu()
+
+// --- HUD 3D NA ŚRODKU POLA WIDZENIA (WIDOCZNY RÓWNIEŻ W GOGLACH VR) ---
 const hudCanvas = document.createElement('canvas')
-hudCanvas.width = 640
-hudCanvas.height = 240
+hudCanvas.width = 760
+hudCanvas.height = 340
 const hudCtx = hudCanvas.getContext('2d')
 const hudTekstura = new THREE.CanvasTexture(hudCanvas)
 
@@ -62,42 +226,101 @@ const hudMaterial = new THREE.MeshBasicMaterial({
   depthTest: false,
   depthWrite: false
 })
-const hudSiatka = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.17), hudMaterial)
-hudSiatka.position.set(0, 0.08, -0.65) // Środek pola widzenia kamery
+const hudSiatka = new THREE.Mesh(new THREE.PlaneGeometry(0.52, 0.23), hudMaterial)
+hudSiatka.position.set(0, 0.09, -0.65)
 hudSiatka.renderOrder = 999
 kamera.add(hudSiatka)
+
+let czyNowyRekord = false
 
 function aktualizujHUD() {
   hudCtx.clearRect(0, 0, hudCanvas.width, hudCanvas.height)
 
-  if (liczbaBledow === 0 && !graZakonczona) {
+  if (stanGry === STAN_GRY.MENU) {
     hudTekstura.needsUpdate = true
     return
   }
 
-  // Półprzezroczyste tło panelu
-  hudCtx.fillStyle = 'rgba(15, 15, 22, 0.78)'
+  // Tryb aktywnej rozgrywki: wyłącznie znaki błędów X (bez komunikatu startowego)
+  if (stanGry === STAN_GRY.GRA) {
+    if (liczbaBledow === 0) {
+      hudTekstura.needsUpdate = true
+      return
+    }
+
+    hudCtx.fillStyle = 'rgba(15, 15, 22, 0.78)'
+    hudCtx.beginPath()
+    hudCtx.roundRect(16, 16, hudCanvas.width - 32, 165, 20)
+    hudCtx.fill()
+
+    hudCtx.textAlign = 'center'
+    hudCtx.textBaseline = 'top'
+    hudCtx.font = 'bold 92px sans-serif'
+    hudCtx.fillStyle = '#ff3333'
+    const znakiX = Array(liczbaBledow).fill('X').join('  ')
+    hudCtx.fillText(znakiX, hudCanvas.width / 2, 34)
+
+    hudTekstura.needsUpdate = true
+    return
+  }
+
+  // Ekran końcowy: WYGRANA lub PRZEGRANA
+  hudCtx.fillStyle = 'rgba(14, 16, 26, 0.88)'
   hudCtx.beginPath()
-  hudCtx.roundRect(12, 12, hudCanvas.width - 24, hudCanvas.height - 24, 18)
+  hudCtx.roundRect(14, 14, hudCanvas.width - 28, hudCanvas.height - 28, 22)
   hudCtx.fill()
 
-  // Rysowanie dużych X wyśrodkowanych obok siebie
-  hudCtx.font = 'bold 92px sans-serif'
+  hudCtx.lineWidth = 4
+  hudCtx.strokeStyle = stanGry === STAN_GRY.WYGRANA ? '#33dd77' : '#ff4444'
+  hudCtx.stroke()
+
   hudCtx.textAlign = 'center'
   hudCtx.textBaseline = 'top'
-  hudCtx.fillStyle = '#ff3333'
 
-  const znakiX = Array(liczbaBledow).fill('X').join('  ')
-  hudCtx.fillText(znakiX, hudCanvas.width / 2, 24)
+  if (stanGry === STAN_GRY.WYGRANA) {
+    hudCtx.font = 'bold 46px sans-serif'
+    hudCtx.fillStyle = '#44ff88'
+    hudCtx.fillText(
+      czyNowyRekord ? 'ZWYCIĘSTWO! - NOWY REKORD' : 'ZWYCIĘSTWO!',
+      hudCanvas.width / 2,
+      30
+    )
 
-  if (graZakonczona) {
-    hudCtx.font = 'bold 34px sans-serif'
+    hudCtx.font = 'bold 28px sans-serif'
     hudCtx.fillStyle = '#ffffff'
-    hudCtx.fillText('KONIEC GRY!', hudCanvas.width / 2, 132)
+    hudCtx.fillText(
+      `Czas: ${formatujCzas(czasRozgrywki)}   |   Błędy: ${liczbaBledow}   |   Upuszczenia: ${liczbaUpuszczen}`,
+      hudCanvas.width / 2,
+      106
+    )
+
+    hudCtx.font = '24px sans-serif'
+    hudCtx.fillStyle = '#00ffcc'
+    hudCtx.fillText(sformatujTekstRekordu(), hudCanvas.width / 2, 164)
 
     hudCtx.font = '24px sans-serif'
     hudCtx.fillStyle = '#cccccc'
-    hudCtx.fillText('Klawisz R lub oba spusty = restart', hudCanvas.width / 2, 178)
+    hudCtx.fillText('Klawisz R lub oba spusty = powrót do menu', hudCanvas.width / 2, 238)
+  } else {
+    hudCtx.font = 'bold 74px sans-serif'
+    hudCtx.fillStyle = '#ff3333'
+    hudCtx.fillText('X  X  X', hudCanvas.width / 2, 26)
+
+    hudCtx.font = 'bold 38px sans-serif'
+    hudCtx.fillStyle = '#ffffff'
+    hudCtx.fillText('KONIEC GRY!', hudCanvas.width / 2, 118)
+
+    hudCtx.font = '24px sans-serif'
+    hudCtx.fillStyle = '#b8c4d8'
+    hudCtx.fillText(
+      `Czas: ${formatujCzas(czasRozgrywki)}  |  Upuszczenia: ${liczbaUpuszczen}`,
+      hudCanvas.width / 2,
+      176
+    )
+
+    hudCtx.font = '24px sans-serif'
+    hudCtx.fillStyle = '#cccccc'
+    hudCtx.fillText('Klawisz R lub oba spusty = powrót do menu', hudCanvas.width / 2, 238)
   }
 
   hudTekstura.needsUpdate = true
@@ -210,7 +433,6 @@ function utworzPojemnik(szer, wys, gleb, materialBazowy, pozycja, grubosc = 0.01
   grupa.position.copy(pozycja)
   const wysScianki = wys - grubosc
 
-  // Klonujemy materiał dla każdego pojemnika osobno, aby mrugał tylko trafiony pojemnik
   const material = materialBazowy.clone()
 
   const cialoPojemnika = new CANNON.Body({
@@ -287,11 +509,12 @@ const matPojemnikCzerwony = new THREE.MeshStandardMaterial({ color: 0xee4444, ro
 const matPojemnikNiebieski = new THREE.MeshStandardMaterial({ color: 0x4488ee, roughness: 0.4 })
 
 const obiektyPojemnikow = []
+// Powiększone duże pojemniki (0.28 x 0.18 x 0.28), aby swobodnie zmieścić dwie duże kule obok siebie
 const definicjePojemnikow = [
-  { wymiar: [0.20, 0.16, 0.20], material: matPojemnikCzerwony, x: -0.45, kolorNazwa: 'czerwony', rozmiarNazwa: 'duzy' },
-  { wymiar: [0.12, 0.10, 0.12], material: matPojemnikCzerwony, x: -0.18, kolorNazwa: 'czerwony', rozmiarNazwa: 'maly' },
-  { wymiar: [0.20, 0.16, 0.20], material: matPojemnikNiebieski, x: 0.18, kolorNazwa: 'niebieski', rozmiarNazwa: 'duzy' },
-  { wymiar: [0.12, 0.10, 0.12], material: matPojemnikNiebieski, x: 0.45, kolorNazwa: 'niebieski', rozmiarNazwa: 'maly' }
+  { wymiar: [0.28, 0.18, 0.28], material: matPojemnikCzerwony, x: -0.46, kolorNazwa: 'czerwony', rozmiarNazwa: 'duzy' },
+  { wymiar: [0.12, 0.10, 0.12], material: matPojemnikCzerwony, x: -0.17, kolorNazwa: 'czerwony', rozmiarNazwa: 'maly' },
+  { wymiar: [0.28, 0.18, 0.28], material: matPojemnikNiebieski, x: 0.17, kolorNazwa: 'niebieski', rozmiarNazwa: 'duzy' },
+  { wymiar: [0.12, 0.10, 0.12], material: matPojemnikNiebieski, x: 0.46, kolorNazwa: 'niebieski', rozmiarNazwa: 'maly' }
 ]
 
 definicjePojemnikow.forEach((p) => {
@@ -324,7 +547,7 @@ definicjeKul.forEach((k) => {
   const mat = new THREE.MeshStandardMaterial({ color: k.kolor, roughness: 0.2 })
   const kula = new THREE.Mesh(geom, mat)
 
-  const pozycjaStartowa = new THREE.Vector3(k.x, 0.8 + promien + 0.02, -0.42)
+  const pozycjaStartowa = new THREE.Vector3(k.x, 0.8 + promien + 0.02, -0.40)
   kula.position.copy(pozycjaStartowa)
   kula.castShadow = true
   kula.receiveShadow = true
@@ -348,6 +571,7 @@ definicjeKul.forEach((k) => {
   kula.userData.czasNaPodlodze = 0
   kula.userData.czasWZlymPojemniku = 0
   kula.userData.zaliczona = false
+  kula.userData.upuszczenieZliczone = false
   obiektyKul.push(kula)
 })
 
@@ -367,18 +591,50 @@ function przywrocKuleNaStol(kula) {
   kula.userData.czasNaPodlodze = 0
   kula.userData.czasWZlymPojemniku = 0
   kula.userData.zaliczona = false
+  kula.userData.upuszczenieZliczone = false
 
   const czyWskazywana =
     kontroler0.userData.wskazywany === kula || kontroler1.userData.wskazywany === kula
   kula.material.emissive.setHex(czyWskazywana ? 0x333333 : 0x000000)
 }
 
-function zresetujGre() {
-  if (!graZakonczona) return
+function zresetujEmisjePojemnikow() {
+  obiektyPojemnikow.forEach((p) => {
+    p.userData.material.emissive.setHex(0x000000)
+  })
+}
+
+function rozpocznijNowaGre() {
   liczbaBledow = 0
-  graZakonczona = false
-  aktualizujHUD()
+  liczbaUpuszczen = 0
+  czasRozgrywki = 0
+  czyNowyRekord = false
+  stanGry = STAN_GRY.GRA
+
+  menuGrupa.visible = false
+  zresetujEmisjePojemnikow()
   obiektyKul.forEach((kula) => przywrocKuleNaStol(kula))
+  aktualizujHUD()
+}
+
+function wrocDoMenu() {
+  if (kontroler0.userData.trzymany) kontroler0.userData.trzymany = null
+  if (kontroler1.userData.trzymany) kontroler1.userData.trzymany = null
+
+  stanGry = STAN_GRY.MENU
+  zresetujEmisjePojemnikow()
+  obiektyKul.forEach((kula) => przywrocKuleNaStol(kula))
+  odswiezTloMenu()
+  menuGrupa.visible = true
+  aktualizujHUD()
+}
+
+function wyjdzZGry() {
+  const sesjaVR = renderer.xr.getSession()
+  if (sesjaVR) {
+    sesjaVR.end()
+  }
+  wrocDoMenu()
 }
 
 // --- UNIKANIE WCHODZENIA TRZYMANEJ KULI W STÓŁ, PODŁOGĘ I POJEMNIKI ---
@@ -401,7 +657,6 @@ function wypchnijKuleZProstopadloscianu(pos, r, minX, maxX, minY, maxY, minZ, ma
     pos.y += (dy / dystans) * penetracja
     pos.z += (dz / dystans) * penetracja
   } else {
-    // Środek kuli znalazł się wewnątrz bryły -> wypychamy po najkrótszej osi (preferując górę)
     const penGora = maxY - pos.y + r
     const penLewo = pos.x - minX + r
     const penPrawo = maxX - pos.x + r
@@ -420,12 +675,10 @@ function wypchnijKuleZProstopadloscianu(pos, r, minX, maxX, minY, maxY, minZ, ma
 function ograniczPozycjeTrzymanejKuli(kula, docelowaPozycja) {
   const r = kula.userData.promien
 
-  // 1. Nie pozwól wejść pod podłogę
   if (docelowaPozycja.y < r) {
     docelowaPozycja.y = r
   }
 
-  // 2. Nie pozwól wejść w stół (ani od góry w blat, ani z boku)
   const stolMinX = STOL_POZYCJA.x - STOL_WYMIARY.szer / 2
   const stolMaxX = STOL_POZYCJA.x + STOL_WYMIARY.szer / 2
   const stolMinY = STOL_POZYCJA.y - STOL_WYMIARY.wys / 2
@@ -444,7 +697,6 @@ function ograniczPozycjeTrzymanejKuli(kula, docelowaPozycja) {
     stolMaxZ
   )
 
-  // 3. Nie pozwól wejść w dno ani 4 ścianki żadnego pojemnika
   for (const pojemnik of obiektyPojemnikow) {
     const w = pojemnik.userData.wymiary
     const px = pojemnik.position.x
@@ -452,7 +704,6 @@ function ograniczPozycjeTrzymanejKuli(kula, docelowaPozycja) {
     const pz = pojemnik.position.z
     const g = w.grubosc
 
-    // Dno pojemnika
     wypchnijKuleZProstopadloscianu(
       docelowaPozycja,
       r,
@@ -464,7 +715,6 @@ function ograniczPozycjeTrzymanejKuli(kula, docelowaPozycja) {
       pz + w.gleb / 2
     )
 
-    // Ścianka przednia i tylna
     wypchnijKuleZProstopadloscianu(
       docelowaPozycja,
       r,
@@ -486,7 +736,6 @@ function ograniczPozycjeTrzymanejKuli(kula, docelowaPozycja) {
       pz - w.gleb / 2 + g
     )
 
-    // Ścianka lewa i prawa
     wypchnijKuleZProstopadloscianu(
       docelowaPozycja,
       r,
@@ -509,7 +758,6 @@ function ograniczPozycjeTrzymanejKuli(kula, docelowaPozycja) {
     )
   }
 
-  // 4. Nie pozwól wejść w inne kule leżące na scenie
   for (const innaKula of obiektyKul) {
     if (innaKula === kula) continue
     const minDystans = r + innaKula.userData.promien
@@ -548,19 +796,22 @@ function zawibruj(kontroler, moc = 0.4, czasMs = 40) {
   }
 }
 
-// 2-krotne zamiganie pojemnika oraz 2 impulsy wibracji kontrolerów
+// 2-krotne zamiganie pojedynczego pojemnika oraz 2 impulsy wibracji kontrolerów
 function sygnalizujPoprawneOdlozenie(pojemnik) {
   const mat = pojemnik.userData.material
   const czasyMigniec = [0, 160]
 
   czasyMigniec.forEach((opoznienie) => {
     setTimeout(() => {
+      if (stanGry !== STAN_GRY.GRA) return
       mat.emissive.setHex(0x88ff88)
       zawibruj(kontroler0, 0.7, 75)
       zawibruj(kontroler1, 0.7, 75)
 
       setTimeout(() => {
-        mat.emissive.setHex(0x000000)
+        if (stanGry === STAN_GRY.GRA) {
+          mat.emissive.setHex(0x000000)
+        }
       }, 90)
     }, opoznienie)
   })
@@ -584,6 +835,7 @@ function skonfigurujKontroler(indeks) {
 
   kontroler.userData.linia = linia
   kontroler.userData.wskazywany = null
+  kontroler.userData.wskazywanyPrzycisk = null
   kontroler.userData.trzymany = null
   kontroler.userData.spustWcisniety = false
   kontroler.userData.lokalnePrzesuniecieChwytu = new THREE.Vector3()
@@ -594,13 +846,18 @@ function skonfigurujKontroler(indeks) {
     kontroler.userData.spustWcisniety = true
     materialLinii.color.setHex(kolorAktywnyLinii)
 
-    // W goglach VR jednoczesne wciśnięcie obu spustów po końcu gry resetuje rozgrywkę
+    if (stanGry === STAN_GRY.MENU && kontroler.userData.wskazywanyPrzycisk) {
+      zawibruj(kontroler, 0.5, 45)
+      kontroler.userData.wskazywanyPrzycisk.userData.akcja()
+      return
+    }
+
     if (
-      graZakonczona &&
+      (stanGry === STAN_GRY.WYGRANA || stanGry === STAN_GRY.PRZEGRANA) &&
       kontroler0.userData.spustWcisniety &&
       kontroler1.userData.spustWcisniety
     ) {
-      zresetujGre()
+      wrocDoMenu()
     }
   })
 
@@ -610,10 +867,10 @@ function skonfigurujKontroler(indeks) {
   })
 
   kontroler.addEventListener('squeezestart', () => {
-    if (graZakonczona || kontroler.userData.trzymany !== null) return
+    if (stanGry !== STAN_GRY.GRA || kontroler.userData.trzymany !== null) return
 
     const obiekt = kontroler.userData.wskazywany
-    if (obiekt !== null) {
+    if (obiekt !== null && !obiekt.userData.zaliczona) {
       const drugiKontroler = kontroler === kontroler0 ? kontroler1 : kontroler0
       if (drugiKontroler.userData.trzymany === obiekt) {
         drugiKontroler.userData.trzymany = null
@@ -626,10 +883,8 @@ function skonfigurujKontroler(indeks) {
 
       obiekt.userData.czasNaPodlodze = 0
       obiekt.userData.czasWZlymPojemniku = 0
-      obiekt.userData.zaliczona = false
+      obiekt.userData.upuszczenieZliczone = false
 
-      // Zapamiętujemy lokalne przesunięcie kuli względem kontrolera w chwili chwytu,
-      // ale obiekt zostaje w scenie, aby można było korygować kolizje ze stołem i pojemnikami
       kontroler.updateMatrixWorld(true)
       kontroler.userData.lokalnePrzesuniecieChwytu
         .copy(obiekt.position)
@@ -672,12 +927,23 @@ function skonfigurujKontroler(indeks) {
 const kontroler0 = skonfigurujKontroler(0)
 const kontroler1 = skonfigurujKontroler(1)
 
-// --- WALIDACJA POJEMNIKÓW ORAZ CZASU LEŻENIA NA PODŁODZE ---
-const CZAS_POWROTU_ZE_ZLEGO_POJEMNIKA = 3.0 // 3 sekundy
-const CZAS_POWROTU_Z_PODLOGI = 5.0 // 5 sekund
+// --- WALIDACJA POJEMNIKÓW, ZWYCIĘSTWA ORAZ UPUSZCZEŃ NA PODŁOGĘ ---
+const CZAS_POWROTU_ZE_ZLEGO_POJEMNIKA = 3.0
+const CZAS_POWROTU_Z_PODLOGI = 5.0
+
+function sprawdzWarunekZwyciestwa() {
+  const wszystkieZaliczone = obiektyKul.every((kula) => kula.userData.zaliczona)
+  if (wszystkieZaliczone && stanGry === STAN_GRY.GRA) {
+    stanGry = STAN_GRY.WYGRANA
+    czyNowyRekord = zapiszJesliRekord()
+    zawibruj(kontroler0, 0.9, 250)
+    zawibruj(kontroler1, 0.9, 250)
+    aktualizujHUD()
+  }
+}
 
 function sprawdzWalidacjeKul(dt) {
-  if (graZakonczona) return
+  if (stanGry !== STAN_GRY.GRA) return
 
   obiektyKul.forEach((kula) => {
     if (kontroler0.userData.trzymany === kula || kontroler1.userData.trzymany === kula) {
@@ -688,6 +954,18 @@ function sprawdzWalidacjeKul(dt) {
 
     const pos = kula.position
     const r = kula.userData.promien
+    const cialo = kula.userData.cialo
+
+    // Jeśli kula jest już zaliczona, pozwól jej swobodnie opaść na dno i dopiero wtedy ją zamróź
+    if (kula.userData.zaliczona) {
+      if (cialo.type !== CANNON.Body.STATIC && cialo.velocity.lengthSquared() < 0.01) {
+        cialo.velocity.set(0, 0, 0)
+        cialo.angularVelocity.set(0, 0, 0)
+        cialo.type = CANNON.Body.STATIC
+        cialo.updateMassProperties()
+      }
+      return
+    }
 
     // 1. Sprawdzenie, czy kula znajduje się wewnątrz któregoś z pojemników
     for (const pojemnik of obiektyPojemnikow) {
@@ -695,7 +973,8 @@ function sprawdzWalidacjeKul(dt) {
       const polSzerWew = w.szer / 2 - w.grubosc
       const polGlebWew = w.gleb / 2 - w.grubosc
       const dnoY = pojemnik.position.y + w.grubosc
-      const goraY = pojemnik.position.y + w.wys
+      // Kula musi faktycznie wpaść do wnętrza pudełka (poniżej górnej krawędzi ścianek)
+      const goraY = pojemnik.position.y + w.wys - r * 0.3
 
       const wewnatrzX = Math.abs(pos.x - pojemnik.position.x) <= polSzerWew
       const wewnatrzZ = Math.abs(pos.z - pojemnik.position.z) <= polGlebWew
@@ -718,18 +997,22 @@ function sprawdzWalidacjeKul(dt) {
           if (kula.userData.czasWZlymPojemniku >= CZAS_POWROTU_ZE_ZLEGO_POJEMNIKA) {
             przywrocKuleNaStol(kula)
 
-            // Dodajemy duży X na HUD-zie po powrocie kuli ze złego pojemnika
             liczbaBledow = Math.min(MAX_BLEDOW, liczbaBledow + 1)
             if (liczbaBledow >= MAX_BLEDOW) {
-              graZakonczona = true
+              stanGry = STAN_GRY.PRZEGRANA
             }
             aktualizujHUD()
           }
-        } else if (!kula.userData.zaliczona) {
+        } else {
           kula.userData.zaliczona = true
           kula.userData.czasWZlymPojemniku = 0
-          kula.material.emissive.setHex(0x113311)
+          kula.material.emissive.setHex(0x114411)
+
+          if (kontroler0.userData.wskazywany === kula) kontroler0.userData.wskazywany = null
+          if (kontroler1.userData.wskazywany === kula) kontroler1.userData.wskazywany = null
+
           sygnalizujPoprawneOdlozenie(pojemnik)
+          sprawdzWarunekZwyciestwa()
         }
         return
       }
@@ -740,8 +1023,13 @@ function sprawdzWalidacjeKul(dt) {
       kula.material.emissive.setHex(0x000000)
     }
 
-    // 2. Sprawdzenie, czy kula leży na podłodze przez co najmniej 5 sekund
+    // 2. Sprawdzenie, czy kula spadła na podłogę (zliczanie upuszczeń + powrót po 5 s)
     if (pos.y <= r + 0.02) {
+      if (!kula.userData.upuszczenieZliczone) {
+        kula.userData.upuszczenieZliczone = true
+        liczbaUpuszczen += 1
+      }
+
       kula.userData.czasNaPodlodze += dt
       if (kula.userData.czasNaPodlodze >= CZAS_POWROTU_Z_PODLOGI) {
         przywrocKuleNaStol(kula)
@@ -755,8 +1043,38 @@ function sprawdzWalidacjeKul(dt) {
 const promien = new THREE.Raycaster()
 const macierzObrotu = new THREE.Matrix4()
 
-function aktualizujWskazywanie(kontroler, obiekty) {
-  if (kontroler.userData.trzymany !== null || graZakonczona) {
+function aktualizujWskazywanie(kontroler) {
+  if (stanGry === STAN_GRY.WYGRANA || stanGry === STAN_GRY.PRZEGRANA) {
+    kontroler.userData.linia.visible = false
+    return
+  }
+
+  if (stanGry === STAN_GRY.MENU) {
+    kontroler.userData.linia.visible = true
+    macierzObrotu.identity().extractRotation(kontroler.matrixWorld)
+    promien.ray.origin.setFromMatrixPosition(kontroler.matrixWorld)
+    promien.ray.direction.set(0, 0, -1).applyMatrix4(macierzObrotu)
+
+    const trafieniaMenu = promien.intersectObjects(przyciskiMenu, false)
+    const trafionyPrzycisk = trafieniaMenu.length > 0 ? trafieniaMenu[0].object : null
+
+    kontroler.userData.wskazywanyPrzycisk = trafionyPrzycisk
+    kontroler.userData.linia.scale.z =
+      trafieniaMenu.length > 0 ? trafieniaMenu[0].distance : 1.5
+
+    przyciskiMenu.forEach((btn) => {
+      const najechany =
+        kontroler0.userData.wskazywanyPrzycisk === btn ||
+        kontroler1.userData.wskazywanyPrzycisk === btn
+      if (btn.userData.najechany !== najechany) {
+        btn.userData.najechany = najechany
+        btn.userData.rysuj(najechany)
+      }
+    })
+    return
+  }
+
+  if (kontroler.userData.trzymany !== null) {
     kontroler.userData.linia.visible = false
     return
   }
@@ -766,7 +1084,8 @@ function aktualizujWskazywanie(kontroler, obiekty) {
   promien.ray.origin.setFromMatrixPosition(kontroler.matrixWorld)
   promien.ray.direction.set(0, 0, -1).applyMatrix4(macierzObrotu)
 
-  const trafienia = promien.intersectObjects(obiekty, false)
+  const dostepneKule = obiektyKul.filter((k) => !k.userData.zaliczona)
+  const trafienia = promien.intersectObjects(dostepneKule, false)
   const nowyWskazywany = trafienia.length > 0 ? trafienia[0].object : null
   const poprzedniWskazywany = kontroler.userData.wskazywany
 
@@ -779,7 +1098,7 @@ function aktualizujWskazywanie(kontroler, obiekty) {
         poprzedniWskazywany.userData.czasWZlymPojemniku === 0
       ) {
         poprzedniWskazywany.material.emissive.setHex(
-          poprzedniWskazywany.userData.zaliczona ? 0x113311 : 0x000000
+          poprzedniWskazywany.userData.zaliczona ? 0x114411 : 0x000000
         )
       }
     }
@@ -804,6 +1123,19 @@ function aktualizujWskazywanie(kontroler, obiekty) {
   }
 }
 
+// Obsługa kliknięcia myszą w menu na monitorze komputera (bez gogli)
+const myszNDC = new THREE.Vector2()
+window.addEventListener('pointerdown', (e) => {
+  if (stanGry !== STAN_GRY.MENU || renderer.xr.isPresenting) return
+  myszNDC.x = (e.clientX / window.innerWidth) * 2 - 1
+  myszNDC.y = -(e.clientY / window.innerHeight) * 2 + 1
+  promien.setFromCamera(myszNDC, kamera)
+  const trafienia = promien.intersectObjects(przyciskiMenu, false)
+  if (trafienia.length > 0) {
+    trafienia[0].object.userData.akcja()
+  }
+})
+
 window.addEventListener('keydown', (e) => {
   const klawisz = e.key.toLowerCase()
   if (klawisz === 'm') {
@@ -811,8 +1143,13 @@ window.addEventListener('keydown', (e) => {
     console.log('Wywołania rysowania:', renderer.info.render.calls)
     console.log('Trójkąty:', renderer.info.render.triangles)
     console.log('Programy cieniujące:', renderer.info.programs.length)
-  } else if (klawisz === 'r' && graZakonczona) {
-    zresetujGre()
+  } else if (
+    klawisz === 'r' &&
+    (stanGry === STAN_GRY.WYGRANA || stanGry === STAN_GRY.PRZEGRANA)
+  ) {
+    wrocDoMenu()
+  } else if (klawisz === 'enter' && stanGry === STAN_GRY.MENU) {
+    rozpocznijNowaGre()
   }
 })
 
@@ -831,11 +1168,26 @@ function aktualizujPredkoscKontrolera(kontroler, dt) {
 renderer.setAnimationLoop((czas) => {
   const dt = poprzedniCzas > 0 ? Math.min((czas - poprzedniCzas) / 1000, 0.05) : 1 / 72
   poprzedniCzas = czas
+  const czasSek = czas / 1000
 
   aktualizujPredkoscKontrolera(kontroler0, dt)
   aktualizujPredkoscKontrolera(kontroler1, dt)
 
-  // Aktualizacja pozycji trzymanych kul z blokadą przenikania przez stół, podłogę i pojemniki
+  // Odliczanie czasu rozgrywki
+  if (stanGry === STAN_GRY.GRA) {
+    czasRozgrywki += dt
+  }
+
+  // Po wygranej wszystkie 4 pojemniki migają synchronicznie co 0.5 sekundy
+  if (stanGry === STAN_GRY.WYGRANA) {
+    const fazaMigniecia = Math.floor(czasSek / 0.5) % 2 === 0
+    const kolorEmisji = fazaMigniecia ? 0x66ff88 : 0x000000
+    obiektyPojemnikow.forEach((p) => {
+      p.userData.material.emissive.setHex(kolorEmisji)
+    })
+  }
+
+  // Aktualizacja pozycji trzymanych kul z blokadą przenikania
   ;[kontroler0, kontroler1].forEach((kontroler) => {
     const trzymany = kontroler.userData.trzymany
     if (trzymany !== null) {
@@ -844,7 +1196,6 @@ renderer.setAnimationLoop((czas) => {
         .copy(kontroler.userData.lokalnePrzesuniecieChwytu)
         .applyMatrix4(kontroler.matrixWorld)
 
-      // Wypycha kulę, gdyby ręka próbowała wepchnąć ją w stół, podłogę lub ścianki pojemnika
       ograniczPozycjeTrzymanejKuli(trzymany, roboczyWektorSwiata)
 
       trzymany.position.copy(roboczyWektorSwiata)
@@ -881,8 +1232,8 @@ renderer.setAnimationLoop((czas) => {
 
   sprawdzWalidacjeKul(dt)
 
-  aktualizujWskazywanie(kontroler0, obiektyKul)
-  aktualizujWskazywanie(kontroler1, obiektyKul)
+  aktualizujWskazywanie(kontroler0)
+  aktualizujWskazywanie(kontroler1)
 
   renderer.render(scena, kamera)
 })
