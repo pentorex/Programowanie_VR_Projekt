@@ -1,0 +1,322 @@
+================================================================================
+DOKUMENTACJA TECHNICZNA PROJEKTU: SORTOWANIE KUL VR (WebXR / Three.js)
+================================================================================
+
+1. OGÓLNY OPIS GRY I MECHANIKI ROZGRYWKI
+--------------------------------------------------------------------------------
+"Sortowanie Kul VR" to trójwymiarowa gra zręcznościowo-logiczna stworzona w oparciu
+o standard WebXR, silnik graficzny Three.js oraz silnik fizyki brył sztywnych
+cannon-es. Aplikacja działa zarówno w goglach rzeczywistości wirtualnej (z pełnym
+śledzeniem głowy w przestrzeni 'local-floor', dwoma kontrolerami ruchowymi oraz
+informacją zwrotną w postaci wibracji haptycznych), jak i w trybie podglądu
+desktopowego w przeglądarce internetowej.
+
+Głównym zadaniem gracza jest jak najszybsze i bezbłędne posortowanie kolorowych
+kul o dwóch rozmiarach (duże i małe) oraz dwóch kolorach (czerwone i niebieskie)
+do czterech odpowiadających im pojemników ustawionych na stole roboczym.
+
+Kluczowe elementy mechaniki:
+- Poziom Łatwy: gracz sortuje 6 losowo wybranych kul spoczywających na stole.
+  Czas nie jest ograniczony odgórnym limitem (stoper liczy czas rosnąco).
+- Poziom Trudny: gracz sortuje wszystkie 8 kul, które nie leżą na stole, lecz
+  krążą wokół gracza po trójwymiarowych orbitach ze zmienną prędkością i wysokością.
+  Rozgrywka odbywa się pod presją czasu (limit 45.0 sekund).
+- Autonomiczny Dron Bonusowy: nad pojemnikami patroluje dron wyposażony w maszynę
+  stanów (patrol -> skanowanie -> zmiana celu). Wrzuciwszy poprawną kulę do
+  pojemnika aktualnie skanowanego złotą wiązką przez drona, gracz otrzymuje
+  premię czasową (-2.0s na stoperze w trybie łatwym lub +2.0s zapasu w trudnym).
+- System Kar i Błędów: wrzucenie kuli do niewłaściwego pojemnika powoduje jej
+  pulsowanie na czerwono i odrzucenie z powrotem na pozycję startową po 1.5 s,
+  doliczenie błędu (maksymalnie 3 błędy kończą grę przegraną) oraz karę czasową
+  (+5.0s / -5.0s). Upuszczenie kuli na podłogę jest zliczane w statystykach,
+  a kula wraca automatycznie na start po 5.0 sekundach.
+- System Rekordów i Scenerii: na początku każdej rundy losowany jest jeden z czterech
+  motywów otoczenia (Laboratorium Cyber, Stacja Orbitalna, Hala Logistyczna, Jasne
+  Studio). Najlepsze wyniki dla obu poziomów trudności są trwale zapisywane w
+  localStorage przeglądarki.
+
+
+2. ARCHITEKTURA I STRUKTURA MODUŁÓW PROJEKTU
+--------------------------------------------------------------------------------
+Projekt został podzielony na wyspecjalizowane moduły ES6 w katalogu src/, z których
+każdy odpowiada za ściśle wydzieloną warstwę aplikacji:
+
+- config.js      -> Centralny plik konfiguracyjny: stałe gry, enumy stanów, wymiary
+                    stołu, definicje pojemników, pula kul oraz sloty startowe.
+- state.js       -> Zarządzanie stanem bieżącej sesji, formatowanie czasu oraz
+                    trwały zapis i odczyt rekordów w localStorage.
+- physics.js     -> Inicjalizacja świata fizycznego cannon-es, materiały kontaktowe
+                    oraz algorytmy zapobiegające przenikaniu trzymanych kul przez
+                    bryły statyczne i inne kule.
+- scene.js       -> Konfiguracja sceny Three.js, kamery, renderera WebXR, oświetlenia
+                    z cieniami, brył podłogi i stołu oraz dynamicznych motywów tła.
+- entities.js    -> Fabryka obiektów rozgrywki (pojemników i kul), losowanie układu
+                    rundy, obsługa ruchu orbitalnego oraz resetowanie obiektów.
+- drone.js       -> Model 3D i logika autonomicznego drona patrolującego pojemniki
+                    (maszyna stanów PATROL / SKANOWANIE / ZMIANA_CELU).
+- effects.js     -> System efektów wizualnych oparty o prealokowane bufory GPU:
+                    dynamiczne smugi za kulami oraz fontanny cząsteczek.
+- controllers.js -> Obsługa pary kontrolerów WebXR, wibracji haptycznych, rzucania
+                    obiektami oraz hybrydowego systemu celowania (chwyt bliski +
+                    stożkowy raycasting).
+- ui.js          -> Trójwymiarowe interfejsy renderowane na CanvasTexture: menu
+                    główne, centralny HUD, stoper/minutnik oraz radar 360° kul.
+- main.js        -> Główny punkt wejścia spinający wszystkie moduły, walidacja
+                    reguł gry, skróty klawiszowe oraz pętla renderowania 72+ Hz.
+- counter.js     -> Pomocniczy moduł licznika z domyślnego szablonu Vite (nieużywany
+                    w głównej pętli rozgrywki VR).
+- style.css      -> Arkusz stylów z szablonu startowego Vite (nieużywany przez
+                    pełnoekranowy canvas WebGL/WebXR).
+
+
+3. SZCZEGÓŁOWY OPIS DZIAŁANIA POSZCZEGÓLNYCH PLIKÓW
+--------------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------
+3.1. PLIK: config.js
+--------------------------------------------------------------------------------
+Plik stanowi pojedyncze źródło prawdy (Single Source of Truth) dla wszystkich
+parametrów liczbowych i definicji obiektów w grze. Dzięki wydzieleniu stałych
+zmiana balansu rozgrywki nie wymaga ingerencji w logikę pozostałych plików.
+
+Co dokładnie znajduje się i dzieje w tym pliku:
+1. Definiuje słowniki stanów (STAN_GRY: MENU, GRA, WYGRANA, PRZEGRANA), identyfikatory
+   poziomów (POZIOM_TRUDNOSCI: LATWY, TRUDNY) oraz stany drona (STAN_DRONA: PATROL,
+   SKANOWANIE, ZMIANA_CELU).
+2. W obiekcie KONFIGURACJA_POZIOMOW określa parametry rundy: 6 kul i brak limitu
+   czasu dla poziomu łatwego oraz 8 kul i 45.0 sekund dla poziomu trudnego.
+3. Ustala stałe czasowe i progowe: maksymalną liczbę błędów (MAX_BLEDOW = 3),
+   czas oczekiwania w złym pojemniku (1.5s), karę czasową za błąd (5.0s), czas
+   powrotu z podłogi (5.0s) oraz klucz zapisu rekordów (KLUCZ_REKORDU).
+4. Zapisuje wymiary i położenie stołu (STOL_WYMIARY, STOL_POZYCJA), konfigurację
+   czterech pojemników wzdłuż osi X (DEFINICJE_POJEMNIKOW), pełną pulę 8 kul z ich
+   średnicami, kolorami i masami (PULA_DEFINICJI_KUL) oraz 8 współrzędnych X/Z
+   miejsc startowych na blacie stołu (SLOTY_STARTOWE_KUL).
+
+--------------------------------------------------------------------------------
+3.2. PLIK: state.js
+--------------------------------------------------------------------------------
+Moduł odpowiada za przechowywanie zmiennych stanu aktualnej rozgrywki oraz
+trwałą persystencję najlepszych wyników gracza w pamięci przeglądarki.
+
+Co dokładnie znajduje się i dzieje w tym pliku:
+1. Funkcja wczytajRekordy() przy starcie aplikacji bezpiecznie odczytuje i parsuje
+   dane JSON z localStorage (z obsługą wyjątków na wypadek zablokowanego magazynu).
+2. Eksportowany obiekt `stan` przechowuje bieżący stan gry, wybrany poziom,
+   liczniki błędów i upuszczeń, aktualny czas rozgrywki, pozostały czas (dla
+   poziomu trudnego), liczniki podświetlenia stopera przy premii/karze, flagę
+   nowego rekordu, powód przegranej ('bledy' lub 'czas') oraz obiekt najlepszych
+   wyników.
+3. Funkcja formatujCzas(sekundy) przelicza czas w sekundach na czytelny format
+   zegara MM:SS.d (z dokładnością do dziesiątych części sekundy).
+4. Funkcja sformatujTekstRekordu(poziom) buduje gotowy ciąg tekstowy wyświetlany
+   w menu głównym i na ekranie końcowym.
+5. Funkcja zapiszJesliRekord() porównuje wynik zakończonej zwycięstwem rundy
+   z dotychczasowym rekordem według hierarchii kryteriów: (1) mniejsza liczba
+   błędów, (2) mniejsza liczba upuszczeń, (3) krótszy czas ukończenia, a następnie
+   zapisuje nowy rekord w localStorage.
+
+--------------------------------------------------------------------------------
+3.3. PLIK: physics.js
+--------------------------------------------------------------------------------
+Plik izoluje konfigurację silnika fizyki cannon-es oraz matematykę detekcji
+i rozwiązywania kolizji dla obiektów kontrolowanych kinematycznie przez dłonie.
+
+Co dokładnie znajduje się i dzieje w tym pliku:
+1. Funkcja utworzSwiatFizyczny() tworzy instancję CANNON.World z ziemską grawitacją
+   (-9.81 m/s^2), optymalizacją fazy szerokiej SAPBroadphase oraz usypianiem
+   spoczywających ciał (allowSleep = true). Definiuje dwa materiały fizyczne
+   ('domyslny' i 'kula') oraz reguły tarcia i odbicia (ContactMaterial) dla zderzeń
+   kula-otoczenie oraz kula-kula.
+2. Funkcja pomocnicza wypchnijKuleZProstopadloscianu() realizuje test kolizji
+   sfera-AABB (Axis-Aligned Bounding Box). Znajduje najbliższy punkt na bryle
+   prostopadłościanu względem środka kuli i w przypadku penetracji przesuwa kulę
+   na zewnątrz wzdłuż wektora normalnego (zawiera także zabezpieczenie dla sytuacji,
+   gdy środek kuli znajdzie się dokładnie wewnątrz bryły).
+3. Funkcja ograniczPozycjeTrzymanejKuli() jest wywoływana w każdej klatce dla kul
+   trzymanych przez gracza (których ciało fizyczne ma typ KINEMATIC i nie reaguje
+   samoistnie na siły). Zapobiega ona wbijaniu kuli w podłogę, blat stołu, 5 ścianek
+   każdego z 4 pojemników oraz inne aktywne kule (kolizja sfera-sfera).
+
+--------------------------------------------------------------------------------
+3.4. PLIK: scene.js
+--------------------------------------------------------------------------------
+Moduł buduje kompletne środowisko 3D, zarządza kamerą, rendererem WebXR,
+oświetleniem, statycznymi bryłami otoczenia oraz systemem zmiennych scenerii.
+
+Co dokładnie znajduje się i dzieje w tym pliku:
+1. Tablica MOTYWY_SCENY definiuje cztery warianty wizualne świata ('laboratorium',
+   'kosmos', 'magazyn', 'dziedziniec') określające kolory tła, mgły odległościowej,
+   podłogi, stołu oraz barwę i natężenie świateł.
+2. Funkcja wyczyscGrupe() bezpiecznie usuwa obiekty dekoracji poprzedniego motywu
+   i wywołuje dispose() na geometriach oraz materiałach, zapobiegając wyciekom
+   pamięci GPU podczas kolejnych rozgrywek.
+3. Funkcja zbudujDekoracjeMotywu() generuje unikalną geometrię otoczenia dla
+   wylosowanego motywu (np. lewitujący sześcian wireframe i pulsujący pierścień
+   w laboratorium, 260 gwiazd i obracający się torus w kosmosie, słupy z lampami
+   ostrzegawczymi w hali lub drzewa w jasnym studiu) i zwraca domknięcie funkcji
+   animującej te obiekty w czasie.
+4. Funkcja utworzScene() inicjalizuje scenę, kamerę perspektywiczną, renderer WebGL
+   z miękkimi cieniami (PCFSoftShadowMap), przycisk wejścia do VR (VRButton) oraz
+   przestrzeń odniesienia 'local-floor'. Rejestruje zdarzenia 'sessionstart' i
+   'sessionend' (resetujące pozycję kamery dla śledzenia gogli) oraz 'resize'.
+5. Tworzy oświetlenie (HemisphereLight + rzucające cień DirectionalLight), siatki
+   3D oraz statyczne ciała fizyczne (mass: 0) dla podłogi i stołu, a także
+   udostępnia funkcję wylosujMotywSceny() gwarantującą wylosowanie nowego motywu.
+
+--------------------------------------------------------------------------------
+3.5. PLIK: entities.js
+--------------------------------------------------------------------------------
+Plik odpowiada za tworzenie, rozmieszczanie i aktualizację interaktywnych obiektów
+rozgrywki: czterech pojemników oraz puli ośmiu kul.
+
+Co dokładnie znajduje się i dzieje w tym pliku:
+1. Funkcja potasujTablice() implementuje bezstronne tasowanie tablicy algorytmem
+   Fishera-Yatesa (na kopii tablicy).
+2. Funkcja utworzPojemnik() buduje otwarty od góry pojemnik złożony z pięciu
+   osobnych prostopadłościanów (dno + 4 ścianki boczne). Każdy fragment dodawany
+   jest zarówno do grupy graficznej THREE.Group, jak i jako osobny kształt BoxShape
+   do pojedynczego statycznego ciała CANNON.Body, co pozwala kulom wpadać do środka.
+3. Funkcja utworzObiektyGry() tworzy 4 pojemniki na podstawie config.js oraz pełną
+   pulę 8 kul (object pooling) z fizycznymi sferami o określonej masie i tłumieniu
+   (linearDamping, angularDamping). Zapisuje metadane każdej kuli w `userData`.
+4. Funkcja wylosujUkladKul() przygotowuje obiekty na start rundy: losuje podzbiór
+   aktywnych kul (6 lub 8), a nieużywane kule ukrywa i przenosi pod podłogę jako
+   ciała STATIC. Dla poziomu łatwego losuje sloty na stole z lekkim rozrzutem,
+   natomiast dla poziomu trudnego inicjalizuje indywidualne parametry orbity
+   (kąt, promień, wysokość bazową, amplitudę falowania, częstotliwość i zwrot).
+5. Funkcja aktualizujOrbitujaceKule() w każdej klatce oblicza położenie kul
+   krążących wokół gracza z harmoniczną modulacją prędkości kątowej i wysokości
+   (ograniczonej do bezpiecznego przedziału 0.98m - 1.48m nad stołem).
+6. Funkcje przywrocKuleNaStol() i zresetujEmisjePojemnikow() zerują liczniki
+   czasu spędzonego na podłodze/w złym pojemniku, przywracają kulę na jej pozycję
+   startową (stół lub orbita) oraz wygaszają podświetlenia pojemników.
+
+--------------------------------------------------------------------------------
+3.6. PLIK: drone.js
+--------------------------------------------------------------------------------
+Moduł implementuje autonomicznego drona bonusowego, który wprowadza dodatkowy
+element taktyczny i premiuje refleks gracza.
+
+Co dokładnie znajduje się i dzieje w tym pliku:
+1. Funkcja utworzDrona() wyznacza 4 węzły nawigacyjne bezpośrednio nad środkami
+   pojemników (na wysokości 1.24 m) oraz składa model 3D drona z oktaedrycznego
+   korpusu, obracającego się pierścienia oraz półprzezroczystej, stożkowej wiązki
+   skanera skierowanej w dół.
+2. Wewnętrzna funkcja przejdzDoStanu() zarządza przejściami trójstanowej maszyny
+   stanów oraz zmienia kolor korpusu i widoczność wiązki:
+   - PATROL (kolor cyjanowy): dron przelatuje liniowo w stronę wybranego węzła.
+   - SKANOWANIE (kolor złoty, wiązka aktywna): dron unosi się nad konkretnym
+     pojemnikiem przez 3.5 sekundy, oznaczając go jako cel bonusowy.
+   - ZMIANA_CELU (kolor fioletowy): stan przejściowy losujący kolejny węzeł
+     (z gwarancją wyboru innego pojemnika niż dotychczasowy).
+3. Funkcja aktualizuj(dt, czasSek) wykonuje ruch drona w pętli klatki, animuje
+   oscylację zawisu oraz pulsowanie wiązki skanującej, a poza aktywną rozgrywką
+   utrzymuje drona w spokojnym zawisie.
+
+--------------------------------------------------------------------------------
+3.7. PLIK: effects.js
+--------------------------------------------------------------------------------
+Plik odpowiada za optymalne pod kątem wydajności VR efekty wizualne działające
+bez alokacji nowych obiektów w trakcie trwania klatki.
+
+Co dokładnie znajduje się i dzieje w tym pliku:
+1. System Smug (Trails): dla każdej z 8 kul tworzony jest obiekt THREE.Line o stałej
+   liczbie 14 wierzchołków. W każdej klatce historia pozycji jest przesuwana
+   w buforze Float32Array, a jasność wierzchołków zanika nieliniowo ku końcowi
+   smugi. Smugi aktywują się automatycznie, gdy kula porusza się po orbicie lub
+   zostanie rzucona z dużą prędkością.
+2. System Cząsteczek (Particle Emitter): pojedynczy obiekt THREE.Points obsługuje
+   pulę 160 cząsteczek w architekturze bufora cyklicznego (ring buffer), dzięki
+   czemu wszystkie rozbłyski renderowane są w jednym wywołaniu rysowania (draw call).
+3. Funkcja wyzwolRozblyskCzasteczek() aktywuje zadaną liczbę cząsteczek w punkcie
+   zdarzenia (zielony rozbłysk przy poprawnym trafieniu, złoty przy bonusie drona,
+   czerwony przy odrzuceniu ze złego pojemnika), nadając im losowe prędkości.
+4. Funkcja aktualizujCzasteczki() symuluje opadanie cząsteczek pod wpływem
+   grawitacji oraz płynne wygaszanie ich jasności aż do końca czasu życia.
+
+--------------------------------------------------------------------------------
+3.8. PLIK: controllers.js
+--------------------------------------------------------------------------------
+Moduł zarządza interakcją z kontrolerami WebXR, fizycznym chwytaniem i rzucaniem
+kulami oraz obsługą przycisków menu 3D.
+
+Co dokładnie znajduje się i dzieje w tym pliku:
+1. Funkcja zawibruj() wysyła impulsy haptyczne o zadanej sile i czasie trwania
+   do aktuatorów wibracji w kontrolerach VR.
+2. Funkcja utworzKontrolery() inicjalizuje dwa kontrolery VR, ładuje ich modele 3D
+   za pomocą XRControllerModelFactory oraz dodaje promień celowniczy (linię).
+3. Obsługuje zdarzenia przycisków kontrolera:
+   - 'selectstart' / 'selectend' (spust główny): zatwierdza kliknięcie przycisku
+     w menu 3D; na ekranie końca gry jednoczesne wciśnięcie obu spustów wraca
+     do menu głównego.
+   - 'squeezestart' (boczny przycisk chwytu): podnosi wskazywaną kulę, zmienia
+     jej ciało fizyczne na KINEMATIC, zapamiętuje lokalne przesunięcie względem
+     dłoni (brak nienaturalnego przeskoku do środka kontrolera) i podświetla kulę.
+   - 'squeezeend': zwalnia kulę, przywraca jej fizykę DYNAMIC i przekazuje
+     wyliczoną chwilową prędkość liniową kontrolera, umożliwiając rzucanie kulami.
+4. Zawiera obsługę kliknięć myszą ('pointerdown') na przyciskach menu 3D podczas
+   testowania aplikacji na ekranie komputera bez gogli VR.
+5. Funkcja znajdzNajlepszaKuleDlaKontrolera() implementuje dwuetapowe, przyjazne
+   dla gracza celowanie:
+   - Etap 1 (chwyt bliski): sprawdza bezpośrednią bliskość kontrolera do kuli
+     (zasięg 14 cm + promień kuli).
+   - Etap 2 (celowanie stożkowe): rzutuje pozycje kul na oś promienia lasera
+     i wybiera kulę o najmniejszym odchyleniu od osi z uwzględnieniem tolerancji
+     promienia oraz bufora pamięci celu (0.15s po zsunięciu się lasera).
+
+--------------------------------------------------------------------------------
+3.9. PLIK: ui.js
+--------------------------------------------------------------------------------
+Plik tworzy kompletny interfejs użytkownika w przestrzeni 3D przy użyciu dynamicznych
+tekstur HTML5 Canvas (CanvasTexture) zoptymalizowanych pod kątem czytelności w VR.
+
+Co dokładnie znajduje się i dzieje w tym pliku:
+1. Panel Menu Głównego 3D (menuGrupa): umieszczony na wprost gracza panel z dwoma
+   podwidokami (ekran główny z przyciskami START / WYJŚCIE oraz rekordami dla obu
+   poziomów; ekran wyboru poziomu z przyciskami ŁATWY / TRUDNY / POWRÓT). Każdy
+   przycisk posiada własny Canvas odrysowywany przy najechaniu laserem.
+2. Centralny HUD (hudSiatka): płaszczyzna przypięta bezpośrednio do kamery gracza
+   (renderOrder = 999, wyłączony depthTest), wyświetlająca duże czerwone znaki 'X'
+   za popełnione błędy w trakcie gry oraz pełną kartę podsumowania po wygranej lub
+   przegranej (czas, błędy, upuszczenia, informacja o nowym rekordzie).
+3. Stoper / Minutnik (stoperSiatka): umieszczony w prawym górnym rogu pola
+   widzenia zegar rozgrywki z buforowaniem stanu (tekstura jest wysyłana do GPU
+   tylko przy faktycznej zmianie wyświetlanego tekstu lub koloru), sygnalizujący
+   na złoto premię drona (-2.0s / +2.0s) oraz na czerwono karę za błąd lub ostatnie
+   10 sekund odliczania.
+4. Radar 360° (radarSiatka): dookólny wskaźnik wokół środka pola widzenia. Dla
+   każdej nieposortowanej kuli znajdującej się poza stożkiem widzenia gracza (>42°),
+   radar przelicza jej pozycję ze świata do lokalnego układu kamery i rysuje
+   na obwodzie strzałkę w kolorze i rozmiarze odpowiadającym danej kuli (ze złotą
+   obwódką, jeśli kula znajduje się za plecami gracza).
+
+--------------------------------------------------------------------------------
+3.10. PLIK: main.js
+--------------------------------------------------------------------------------
+Plik pełni rolę głównego kontrolera aplikacji (orchestratora), który łączy
+wszystkie podsystemy, pilnuje reguł gry i wykonuje główną pętlę klatki.
+
+Co dokładnie znajduje się i dzieje w tym pliku:
+1. Inicjalizuje kolejno świat fizyczny, scenę, pojemniki i kule, drona, system
+   efektów, interfejs użytkownika oraz kontrolery WebXR.
+2. Definiuje funkcje przejść między stanami gry: rozpocznijGreNaPoziomie(),
+   wrocDoMenu() oraz wyjdzZGry() (zamykającą sesję WebXR).
+3. Funkcja sprawdzWalidacjeKul(dt) w każdej klatce kontroluje położenie kul:
+   - Zaliczone kule utrzymuje wewnątrz docelowego pojemnika (ogranicza maksymalną
+     wysokość Y, aby nie wyskoczyły po odbiciu), zwiększa ich tłumienie ruchu
+     i sprawdza, czy trafiony pojemnik był skanowany przez drona (przyznając bonus).
+   - Kule wrzucone do błędnego pojemnika podświetla pulsującym czerwonym światłem,
+     a po 1.5s wywołuje rozbłysk cząsteczek, cofa kulę na start, nalicza błąd
+     i karę czasową oraz sprawdza warunek przegranej.
+   - Kule leżące na podłodze zlicza jako upuszczenia i po 5.0s przywraca na start.
+4. Rejestruje skróty klawiszowe do debugowania i sterowania bez gogli: 'M' (wypisuje
+   statystyki draw calls i trójkątów w konsoli), '1' / '2' (uruchamia poziom łatwy
+   lub trudny z menu), 'R' (powrót do menu po zakończeniu gry).
+5. W pętli renderer.setAnimationLoop() z krokiem ograniczonym do maks. 0.05s:
+   aktualizuje prędkości kontrolerów, odmierza czas gry, animuje motyw sceny,
+   drona i orbitujące kule, aktualizuje pozycje trzymanych kul, wykonuje krok
+   fizyki `swiatFizyczny.step(1 / 72, dt, 3)`, synchronizuje siatki 3D z ciałami
+   fizycznymi, waliduje reguły gry, aktualizuje cząsteczki, lasery oraz radar HUD
+   i renderuje finalny obraz dla obu oczu w goglach VR.
+================================================================================
