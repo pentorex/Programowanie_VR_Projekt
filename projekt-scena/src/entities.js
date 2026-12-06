@@ -7,6 +7,12 @@ import {
   POZIOM_TRUDNOSCI
 } from './config.js'
 
+/**
+ * Zwraca nową tablicę z elementami ułożonymi w losowej kolejności (algorytm Fishera-Yatesa).
+ * @template T
+ * @param {T[]} tablica - Tablica źródłowa (nie jest modyfikowana w miejscu).
+ * @returns {T[]} Nowa, przetasowana kopia tablicy.
+ */
 function potasujTablice(tablica) {
   const kopia = [...tablica]
   for (let i = kopia.length - 1; i > 0; i--) {
@@ -16,6 +22,10 @@ function potasujTablice(tablica) {
   return kopia
 }
 
+/**
+ * Tworzy otwarty od góry pojemnik złożony z 5 osobnych ścianek (dno + 4 boki)
+ * zarówno w warstwie wizualnej (THREE.Group), jak i w silniku fizyki (złożony CANNON.Body).
+ */
 function utworzPojemnik(scena, swiatFizyczny, matFizycznyDomyslny, szer, wys, gleb, materialBazowy, pozycja, grubosc = 0.01) {
   const grupa = new THREE.Group()
   grupa.position.copy(pozycja)
@@ -28,7 +38,7 @@ function utworzPojemnik(scena, swiatFizyczny, matFizycznyDomyslny, szer, wys, gl
     position: new CANNON.Vec3(pozycja.x, pozycja.y, pozycja.z)
   })
 
-  // Dno
+  // Dno pojemnika
   const dno = new THREE.Mesh(new THREE.BoxGeometry(szer, grubosc, gleb), material)
   dno.position.set(0, grubosc / 2, 0)
   grupa.add(dno)
@@ -37,7 +47,7 @@ function utworzPojemnik(scena, swiatFizyczny, matFizycznyDomyslny, szer, wys, gl
     new CANNON.Vec3(0, grubosc / 2, 0)
   )
 
-  // Ścianka przednia i tylna
+  // Ścianka przednia oraz tylna
   const geomPrzodTyl = new THREE.BoxGeometry(szer, wysScianki, grubosc)
   const shapePrzodTyl = new CANNON.Box(new CANNON.Vec3(szer / 2, wysScianki / 2, grubosc / 2))
 
@@ -57,7 +67,7 @@ function utworzPojemnik(scena, swiatFizyczny, matFizycznyDomyslny, szer, wys, gl
     new CANNON.Vec3(0, grubosc + wysScianki / 2, -gleb / 2 + grubosc / 2)
   )
 
-  // Ścianka lewa i prawa
+  // Ścianka lewa oraz prawa (zwężone o grubość ścianek przedniej i tylnej)
   const geomLewaPrawa = new THREE.BoxGeometry(grubosc, wysScianki, gleb - 2 * grubosc)
   const shapeLewaPrawa = new CANNON.Box(
     new CANNON.Vec3(grubosc / 2, wysScianki / 2, (gleb - 2 * grubosc) / 2)
@@ -92,6 +102,9 @@ function utworzPojemnik(scena, swiatFizyczny, matFizycznyDomyslny, szer, wys, gl
   return grupa
 }
 
+/**
+ * Inicjalizuje wszystkie 4 pojemniki docelowe oraz pełną pulę 8 kul wraz z ich ciałami fizycznymi.
+ */
 export function utworzObiektyGry(scena, swiatFizyczny, matFizycznyDomyslny, matFizycznyKula) {
   const obiektyPojemnikow = DEFINICJE_POJEMNIKOW.map((p) => {
     const mat = new THREE.MeshStandardMaterial({ color: p.kolorHex, roughness: 0.4 })
@@ -154,7 +167,12 @@ export function utworzObiektyGry(scena, swiatFizyczny, matFizycznyDomyslny, matF
   return { obiektyPojemnikow, obiektyKul }
 }
 
-// Losuje zestaw `liczbaAktywnychKul` z puli 8 kul oraz przetasowuje ich pozycje startowe lub orbity
+/**
+ * Konfiguruje zestaw kul dla nowej rundy na podstawie poziomu trudności:
+ * - wybiera losowy podzbiór `liczbaAktywnychKul` obiektów z puli (nieużywane zamraża poza sceną),
+ * - na poziomie łatwym rozkłada je w losowych slotach na stole,
+ * - na poziomie trudnym inicjalizuje parametry ruchu orbitalnego wokół gracza.
+ */
 export function wylosujUkladKul(obiektyKul, liczbaAktywnychKul, kontroler0, kontroler1, poziom) {
   const indeksyKul = potasujTablice(obiektyKul.map((_, i) => i))
   const wybraneIndeksy = new Set(indeksyKul.slice(0, liczbaAktywnychKul))
@@ -176,7 +194,6 @@ export function wylosujUkladKul(obiektyKul, liczbaAktywnychKul, kontroler0, kont
       kula.userData.trybOrbitalny = czyOrbita
 
       if (czyOrbita) {
-        // Równomiernie rozłożone kąty startowe wokół gracza + zróżnicowane promienie, wysokości i prędkości
         const kierunek = slotIdx % 2 === 0 ? 1 : -1
         kula.userData.orbita = {
           kat: (slotIdx / liczbaAktywnychKul) * Math.PI * 2 + (Math.random() - 0.5) * 0.35,
@@ -214,6 +231,10 @@ export function wylosujUkladKul(obiektyKul, liczbaAktywnychKul, kontroler0, kont
   })
 }
 
+/**
+ * Aktualizuje położenie kul pozostających na orbicie wokół gracza (poziom trudny)
+ * z harmoniczną modulacją prędkości kątowej i wysokości w zasięgu ramion.
+ */
 export function aktualizujOrbitujaceKule(obiektyKul, dt, czasSek, kontroler0, kontroler1) {
   obiektyKul.forEach((kula) => {
     if (!kula.userData.aktywna || !kula.userData.naOrbicie || kula.userData.zaliczona) return
@@ -222,17 +243,13 @@ export function aktualizujOrbitujaceKule(obiektyKul, dt, czasSek, kontroler0, ko
     const o = kula.userData.orbita
     if (!o) return
 
-    // Modulacja prędkości kątowej w czasie (płynne przyspieszanie i zwalnianie)
     const mnoznikPredkosci = 1.0 + 0.55 * Math.sin(czasSek * o.czestotliwoscPredkosci + o.faza)
     o.kat += o.predkoscKatowaBazowa * mnoznikPredkosci * dt
 
-    // Współrzędne na orbicie wokół gracza (0, y, 0) w zasięgu rąk
     const x = Math.cos(o.kat) * o.promien
     const z = Math.sin(o.kat) * o.promien
     const surowaY =
       o.wysokoscBazowa + Math.sin(czasSek * o.czestotliwoscWysokosci + o.faza) * o.amplitudaWysokosci
-
-    // Bezpieczny zakres wysokości (0.98 m – 1.48 m), aby kula nie zahaczała o blat stołu (0.80 m)
     const y = Math.max(0.98, Math.min(1.48, surowaY))
 
     kula.position.set(x, y, z)
@@ -247,6 +264,10 @@ export function aktualizujOrbitujaceKule(obiektyKul, dt, czasSek, kontroler0, ko
   })
 }
 
+/**
+ * Resetuje stan fizyczny i liczniki kuli oraz przywraca ją na jej pozycję początkową:
+ * na orbitę (w trybie trudnym) lub na przypisany slot na stole (w trybie łatwym).
+ */
 export function przywrocKuleNaStol(kula, kontroler0, kontroler1) {
   if (!kula.userData.aktywna) return
 
@@ -258,7 +279,6 @@ export function przywrocKuleNaStol(kula, kontroler0, kontroler1) {
   kula.userData.docelowyPojemnik = null
 
   if (kula.userData.trybOrbitalny && kula.userData.orbita) {
-    // Na poziomie trudnym kula wraca na swoją orbitę wokół gracza
     kula.userData.naOrbicie = true
     cialo.type = CANNON.Body.KINEMATIC
     cialo.updateMassProperties()
@@ -296,6 +316,9 @@ export function przywrocKuleNaStol(kula, kontroler0, kontroler1) {
   kula.material.emissive.setHex(czyWskazywana ? 0x333333 : 0x000000)
 }
 
+/**
+ * Wyłącza podświetlenie (emisję) materiałów wszystkich pojemników.
+ */
 export function zresetujEmisjePojemnikow(obiektyPojemnikow) {
   obiektyPojemnikow.forEach((p) => {
     p.userData.material.emissive.setHex(0x000000)

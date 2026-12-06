@@ -1,9 +1,21 @@
 import * as THREE from 'three'
 
+/** Liczba segmentów historii pozycji składających się na pojedynczą smugę za kulą. */
 const DLUGOSC_SMUGI = 14
+
+/** Stały rozmiar bufora cząsteczek (ring buffer) zapobiegający alokacjom pamięci w trakcie gry. */
 const MAKS_CZASTECZEK = 160
 
+/**
+ * Tworzy i zarządza systemem efektów wizualnych w oparciu o prealokowane bufory GPU:
+ * - dynamiczne smugi (trails) rysowane za kulami na orbicie i w szybkim locie,
+ * - system cząsteczek (particle emitter) wyzwalany przy trafieniach oraz błędach sortowania.
+ *
+ * @param {THREE.Scene} scena - Główna scena Three.js.
+ * @param {THREE.Mesh[]} obiektyKul - Tablica obiektów kul śledzonych przez system smug.
+ */
 export function utworzSystemEfektow(scena, obiektyKul) {
+  // Inicjalizacja buforów geometrii linii dla każdej kuli z osobna
   const smugi = obiektyKul.map((kula) => {
     const pozycje = new Float32Array(DLUGOSC_SMUGI * 3)
     const kolory = new Float32Array(DLUGOSC_SMUGI * 3)
@@ -14,6 +26,7 @@ export function utworzSystemEfektow(scena, obiektyKul) {
       pozycje[i * 3 + 1] = kula.position.y
       pozycje[i * 3 + 2] = kula.position.z
 
+      // Nieliniowy spadek jasności wierzchołków od głowy smugi ku jej końcowi
       const wsp = Math.pow(1 - i / (DLUGOSC_SMUGI - 1), 1.6)
       kolory[i * 3] = kolorBazowy.r * wsp
       kolory[i * 3 + 1] = kolorBazowy.g * wsp
@@ -40,6 +53,9 @@ export function utworzSystemEfektow(scena, obiektyKul) {
     return { kula, linia, pozycje, zainicjowana: false }
   })
 
+  /**
+   * Ukrywa wszystkie smugi i zeruje ich historię pozycji (np. przy starcie lub resecie rundy).
+   */
   function zresetujSmugi() {
     smugi.forEach((s) => {
       s.zainicjowana = false
@@ -47,6 +63,10 @@ export function utworzSystemEfektow(scena, obiektyKul) {
     })
   }
 
+  /**
+   * Aktualizuje bufor pozycji wierzchołków smug dla kul poruszających się po orbicie
+   * lub lecących powyżej progu prędkości liniowej.
+   */
   function aktualizujSmugi(czyGraAktywna) {
     smugi.forEach((s) => {
       const kula = s.kula
@@ -74,6 +94,7 @@ export function utworzSystemEfektow(scena, obiektyKul) {
         }
         s.zainicjowana = true
       } else {
+        // Przesunięcie bufora historii pozycji o jedną próbkę wstecz
         for (let i = DLUGOSC_SMUGI - 1; i > 0; i--) {
           s.pozycje[i * 3] = s.pozycje[(i - 1) * 3]
           s.pozycje[i * 3 + 1] = s.pozycje[(i - 1) * 3 + 1]
@@ -89,6 +110,7 @@ export function utworzSystemEfektow(scena, obiektyKul) {
     })
   }
 
+  // Konfiguracja pojedynczego obiektu THREE.Points obsługującego wszystkie rozbłyski w jednym draw callu
   const pozycjeCzasteczek = new Float32Array(MAKS_CZASTECZEK * 3)
   const koloryCzasteczek = new Float32Array(MAKS_CZASTECZEK * 3)
   const daneCzasteczek = Array.from({ length: MAKS_CZASTECZEK }, () => ({
@@ -127,6 +149,12 @@ export function utworzSystemEfektow(scena, obiektyKul) {
   let wskaznikPuli = 0
   const roboczyKolor = new THREE.Color()
 
+  /**
+   * Emituje fontannę cząsteczek w zadanym punkcie przestrzeni przy użyciu bufora cyklicznego.
+   * @param {THREE.Vector3} pozycja - Punkt emisji cząsteczek w przestrzeni świata.
+   * @param {number} kolorHex - Kolor cząsteczek w formacie szesnastkowym.
+   * @param {number} ilosc - Liczba cząsteczek do aktywowania w ramach jednego rozbłysku.
+   */
   function wyzwolRozblyskCzasteczek(pozycja, kolorHex = 0x88ff88, ilosc = 28) {
     roboczyKolor.setHex(kolorHex)
 
@@ -161,6 +189,10 @@ export function utworzSystemEfektow(scena, obiektyKul) {
     geomCzasteczek.attributes.color.needsUpdate = true
   }
 
+  /**
+   * Całkuje ruch aktywnych cząsteczek (z uproszczonym przyspieszeniem grawitacyjnym)
+   * oraz wygasza ich jasność wraz z upływem czasu życia.
+   */
   function aktualizujCzasteczki(dt) {
     let wymaganaAktualizacja = false
 

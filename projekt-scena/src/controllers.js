@@ -9,12 +9,24 @@ const KOLOR_DOMYSLNY_LINII = 0x00ffff
 const KOLOR_AKTYWNY_LINII = 0xffaa00
 const DOMYSLNA_DLUGOSC_LINII = 1.0
 
-// Parametry ułatwiające chwytanie małych oraz ruchomych kul w VR
+/** Promień (w metrach) strefy bezpośredniego chwytu dłonią bez konieczności celowania laserem. */
 const ZASIEG_CHWYTU_BLISKIEGO = 0.14
+
+/** Minimalny promień stożka detekcji wokół lasera ułatwiający trafienie w małe obiekty. */
 const PROMIEN_TOLERANCJI_PROMIENIA = 0.075
+
+/** Maksymalny zasięg (w metrach) wskazywania kul promieniem kontrolera. */
 const MAKS_DYSTANS_PROMIENIA = 1.35
+
+/** Czas (w sekundach) podtrzymania ostatniego celu po zsunięciu się lasera (bufor wejścia). */
 const CZAS_PAMIECI_CELU = 0.15
 
+/**
+ * Wyzwala pojedynczy impuls wibracji (haptyki) na silniku kontrolera WebXR.
+ * @param {THREE.XRTargetRaySpace} kontroler - Obiekt kontrolera WebXR.
+ * @param {number} moc - Intensywność wibracji w zakresie [0.0, 1.0].
+ * @param {number} czasMs - Czas trwania impulsu w milisekundach.
+ */
 export function zawibruj(kontroler, moc = 0.4, czasMs = 40) {
   const aktuator = kontroler?.userData.zrodlo?.gamepad?.hapticActuators?.[0]
   if (aktuator) {
@@ -22,6 +34,10 @@ export function zawibruj(kontroler, moc = 0.4, czasMs = 40) {
   }
 }
 
+/**
+ * Inicjalizuje parę kontrolerów WebXR, obsługę przycisków (spust i chwyt),
+ * raycasting menu oraz hybrydowy system wskazywania i przenoszenia kul.
+ */
 export function utworzKontrolery(scena, renderer, kamera, { obiektyKul, obiektyPojemnikow, przyciskiMenu, wrocDoMenu }) {
   const fabrykaModeli = new XRControllerModelFactory()
   const geometriaLinii = new THREE.BufferGeometry().setFromPoints([
@@ -31,6 +47,10 @@ export function utworzKontrolery(scena, renderer, kamera, { obiektyKul, obiektyP
 
   const kontrolery = []
 
+  /**
+   * Konfiguruje pojedynczy kontroler o podanym indeksie (0 = lewy/pierwszy, 1 = prawy/drugi)
+   * oraz rejestruje jego nasłuchiwacze zdarzeń WebXR.
+   */
   function skonfiguruj(indeks) {
     const kontroler = renderer.xr.getController(indeks)
     scena.add(kontroler)
@@ -55,6 +75,7 @@ export function utworzKontrolery(scena, renderer, kamera, { obiektyKul, obiektyP
     kontroler.userData.poprzedniaPozycja = new THREE.Vector3()
     kontroler.userData.predkoscKontrolera = new THREE.Vector3()
 
+    // Obsługa głównego spustu (Select): klikanie w menu lub powrót z ekranu końcowego
     kontroler.addEventListener('selectstart', () => {
       kontroler.userData.spustWcisniety = true
       materialLinii.color.setHex(KOLOR_AKTYWNY_LINII)
@@ -79,16 +100,17 @@ export function utworzKontrolery(scena, renderer, kamera, { obiektyKul, obiektyP
       materialLinii.color.setHex(KOLOR_DOMYSLNY_LINII)
     })
 
+    // Obsługa bocznego przycisku chwytu (Squeeze): podniesienie kuli i przełączenie fizyki na KINEMATIC
     kontroler.addEventListener('squeezestart', () => {
       if (stan.stanGry !== STAN_GRY.GRA || kontroler.userData.trzymany !== null) return
 
-      // Wybierz aktualnie wskazywaną kulę lub tę zapamiętaną ułamek sekundy wcześniej
       let obiekt = kontroler.userData.wskazywany
       if (obiekt === null && kontroler.userData.czasPamieciCelu > 0) {
         obiekt = kontroler.userData.ostatniWskazywany
       }
 
       if (obiekt !== null && obiekt.userData.aktywna && !obiekt.userData.zaliczona) {
+        // Przejęcie obiektu, jeśli był trzymany drugą ręką
         const drugi = kontrolery[1 - indeks]
         if (drugi?.userData.trzymany === obiekt) {
           drugi.userData.trzymany = null
@@ -104,6 +126,7 @@ export function utworzKontrolery(scena, renderer, kamera, { obiektyKul, obiektyP
         obiekt.userData.czasWZlymPojemniku = 0
         obiekt.userData.upuszczenieZliczone = false
 
+        // Zapisanie lokalnego przesunięcia kuli względem kontrolera, aby uniknąć przeskoku przy chwycie
         kontroler.updateMatrixWorld(true)
         kontroler.userData.lokalnePrzesuniecieChwytu
           .copy(obiekt.position)
@@ -116,6 +139,7 @@ export function utworzKontrolery(scena, renderer, kamera, { obiektyKul, obiektyP
       }
     })
 
+    // Zwolnienie chwytu: przywrócenie dynamiki ciała (DYNAMIC) i nadanie pędu dłoni (rzut)
     kontroler.addEventListener('squeezeend', () => {
       const obiekt = kontroler.userData.trzymany
       if (obiekt !== null) {
@@ -152,6 +176,7 @@ export function utworzKontrolery(scena, renderer, kamera, { obiektyKul, obiektyP
   const pomocniczyWektorDoKuli = new THREE.Vector3()
   const myszNDC = new THREE.Vector2()
 
+  // Obsługa kliknięć myszą w menu 3D podczas podglądu desktopowego (bez gogli VR)
   window.addEventListener('pointerdown', (e) => {
     if (stan.stanGry !== STAN_GRY.MENU || renderer.xr.isPresenting) return
     myszNDC.x = (e.clientX / window.innerWidth) * 2 - 1
@@ -163,6 +188,10 @@ export function utworzKontrolery(scena, renderer, kamera, { obiektyKul, obiektyP
     }
   })
 
+  /**
+   * Wyznacza liniową prędkość chwilową każdego kontrolera na podstawie różnicy pozycji między klatkami
+   * oraz aktualizuje licznik bufora pamięci celu.
+   */
   function aktualizujPredkosci(dt) {
     kontrolery.forEach((kontroler) => {
       kontroler.getWorldPosition(roboczyWektorSwiata)
@@ -179,6 +208,10 @@ export function utworzKontrolery(scena, renderer, kamera, { obiektyKul, obiektyP
     })
   }
 
+  /**
+   * Synchronizuje pozycję i orientację aktualnie trzymanych kul z ruchem kontrolerów,
+   * z uwzględnieniem ograniczeń kolizyjnych ze stołem, pojemnikami i pozostałymi kulami.
+   */
   function aktualizujTrzymaneObiekty() {
     const aktywneKule = obiektyKul.filter((k) => k.userData.aktywna)
 
@@ -208,13 +241,17 @@ export function utworzKontrolery(scena, renderer, kamera, { obiektyKul, obiektyP
     })
   }
 
-  // Wyszukuje najlepszą kulę do złapania: najpierw w bezpośrednim zasięgu dłoni, potem stożkiem wokół promienia
+  /**
+   * Dwuetapowo wyznacza najlepszą kulę do chwycenia:
+   * 1. Sprawdza sferę bliskiego zasięgu wokół samej dłoni (chwyt bezpośredni).
+   * 2. Oblicza odległość prostopadłą środków kul od osi promienia (detekcja stożkowa).
+   */
   function znajdzNajlepszaKuleDlaKontrolera(kontroler, dostepneKule) {
     macierzObrotu.identity().extractRotation(kontroler.matrixWorld)
     const poczatek = promien.ray.origin.setFromMatrixPosition(kontroler.matrixWorld)
     const kierunek = promien.ray.direction.set(0, 0, -1).applyMatrix4(macierzObrotu).normalize()
 
-    // 1. Chwyt bezpośredni (zbliżeniowy), gdy dłoń jest tuż przy kuli
+    // Etap 1: Detekcja zbliżeniowa wokół dłoni
     let najblizszaWDloni = null
     let minDystansDloni = Infinity
 
@@ -231,7 +268,7 @@ export function utworzKontrolery(scena, renderer, kamera, { obiektyKul, obiektyP
       return { kula: najblizszaWDloni, dystans: minDystansDloni }
     }
 
-    // 2. Wykrywanie stożkowe („gruby promień”) — mała kula dostaje taki sam margines trafienia jak duża
+    // Etap 2: Rzutowanie wektora do kuli na oś promienia i ocena odchylenia kątowo-odległościowego
     let najlepszaZPromienia = null
     let najlepszyWynik = Infinity
     let dystansDoNajlepszej = DOMYSLNA_DLUGOSC_LINII
@@ -250,7 +287,6 @@ export function utworzKontrolery(scena, renderer, kamera, { obiektyKul, obiektyP
       const efektywnyPromien = Math.max(kula.userData.promien, PROMIEN_TOLERANCJI_PROMIENIA)
 
       if (odchylenieOdOsi <= efektywnyPromien) {
-        // Preferuj kulę leżącą bliżej osi promienia oraz bliżej gracza
         const wynik = odchylenieOdOsi * 4.0 + rzutWzdluzPromienia * 0.25
         if (wynik < najlepszyWynik) {
           najlepszyWynik = wynik
@@ -267,6 +303,10 @@ export function utworzKontrolery(scena, renderer, kamera, { obiektyKul, obiektyP
     return { kula: null, dystans: DOMYSLNA_DLUGOSC_LINII }
   }
 
+  /**
+   * Aktualizuje w każdej klatce długość i widoczność promieni laserowych,
+   * podświetlenie (emissive) wskazywanych kul oraz stan najazdu na przyciski menu.
+   */
   function aktualizujWskazywanie() {
     kontrolery.forEach((kontroler, idx) => {
       const drugiKontroler = kontrolery[1 - idx]

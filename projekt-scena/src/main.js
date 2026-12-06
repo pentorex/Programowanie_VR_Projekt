@@ -24,7 +24,7 @@ import { utworzUI } from './ui.js'
 import { utworzKontrolery, zawibruj } from './controllers.js'
 import { utworzSystemEfektow } from './effects.js'
 
-// 1. Inicjalizacja fizyki, sceny, obiektów 3D oraz efektów wizualnych
+// Inicjalizacja podsystemów: fizyki, sceny 3D, obiektów rozgrywki, drona oraz efektów cząsteczkowych
 const { swiatFizyczny, matFizycznyDomyslny, matFizycznyKula } = utworzSwiatFizyczny()
 const { scena, kamera, renderer, wylosujMotywSceny, aktualizujAnimacjeMotywu } = utworzScene(
   swiatFizyczny,
@@ -42,7 +42,10 @@ const systemEfektow = utworzSystemEfektow(scena, obiektyKul)
 let kontroler0 = null
 let kontroler1 = null
 
-// 2. Funkcje zarządzające cyklem gry
+/**
+ * Resetuje statystyki rozgrywki, losuje nowy motyw otoczenia oraz układ kul
+ * i przełącza aplikację w stan aktywnej gry dla wybranego poziomu trudności.
+ */
 function rozpocznijGreNaPoziomie(poziom) {
   const konfig = KONFIGURACJA_POZIOMOW[poziom]
 
@@ -68,6 +71,9 @@ function rozpocznijGreNaPoziomie(poziom) {
   ui.aktualizujStoperHUD()
 }
 
+/**
+ * Przerywa bieżącą rozgrywkę lub zamyka ekran podsumowania i przywraca menu główne.
+ */
 function wrocDoMenu() {
   if (kontroler0?.userData.trzymany) kontroler0.userData.trzymany = null
   if (kontroler1?.userData.trzymany) kontroler1.userData.trzymany = null
@@ -90,6 +96,9 @@ function wrocDoMenu() {
   ui.aktualizujStoperHUD()
 }
 
+/**
+ * Kończy aktywną sesję immersyjną WebXR (jeśli jest uruchomiona) i wraca do menu.
+ */
 function wyjdzZGry() {
   const sesjaVR = renderer.xr.getSession()
   if (sesjaVR) {
@@ -98,7 +107,6 @@ function wyjdzZGry() {
   wrocDoMenu()
 }
 
-// 3. Inicjalizacja UI i kontrolerów WebXR
 const ui = utworzUI(scena, kamera, {
   naWyborPoziomu: rozpocznijGreNaPoziomie,
   naWyjscie: wyjdzZGry
@@ -113,7 +121,9 @@ const systemKontrolerow = utworzKontrolery(scena, renderer, kamera, {
 kontroler0 = systemKontrolerow.kontroler0
 kontroler1 = systemKontrolerow.kontroler1
 
-// 4. Walidacja kul i warunek zwycięstwa
+/**
+ * Wyzwala dwukrotny rozbłysk materiału pojemnika oraz wibracje kontrolerów po poprawnym trafieniu.
+ */
 function sygnalizujPoprawneOdlozenie(pojemnik, czyZBonusem = false) {
   const mat = pojemnik.userData.material
   const czasyMigniec = [0, 160]
@@ -135,6 +145,9 @@ function sygnalizujPoprawneOdlozenie(pojemnik, czyZBonusem = false) {
   })
 }
 
+/**
+ * Sprawdza, czy wszystkie aktywne w danej rundzie kule zostały poprawnie posortowane.
+ */
 function sprawdzWarunekZwyciestwa() {
   const aktywneKule = obiektyKul.filter((kula) => kula.userData.aktywna)
   const wszystkieZaliczone = aktywneKule.every((kula) => kula.userData.zaliczona)
@@ -148,6 +161,13 @@ function sprawdzWarunekZwyciestwa() {
   }
 }
 
+/**
+ * Weryfikuje położenie każdej aktywnej kuli względem wnętrza pojemników oraz podłogi:
+ * - utrzymuje zaliczone kule wewnątrz docelowego pojemnika przy zachowaniu fizyki DYNAMIC,
+ * - nalicza błędy i kary czasowe za kule pozostawione w niewłaściwym pojemniku,
+ * - przyznaje premie czasowe za trafienie w pojemnik skanowany przez drona,
+ * - zlicza upuszczenia na podłogę i przywraca kule po upływie zadanego czasu.
+ */
 function sprawdzWalidacjeKul(dt) {
   if (stan.stanGry !== STAN_GRY.GRA) return
 
@@ -164,7 +184,7 @@ function sprawdzWalidacjeKul(dt) {
     const r = kula.userData.promien
     const cialo = kula.userData.cialo
 
-    // Zaliczone kule zachowują pełną fizykę DYNAMIC, ale nie mogą wyskoczyć górą z pojemnika
+    // Zaliczone kule zachowują dynamikę wewnątrz pojemnika, lecz mają ograniczoną wysokość wyskoku
     if (kula.userData.zaliczona) {
       const docelowy = kula.userData.docelowyPojemnik
       if (docelowy) {
@@ -178,7 +198,7 @@ function sprawdzWalidacjeKul(dt) {
       return
     }
 
-    // 1. Sprawdzenie, czy kula znajduje się wewnątrz któregoś z pojemników
+    // Sprawdzenie obecności kuli wewnątrz przestrzeni roboczej któregokolwiek pojemnika
     for (const pojemnik of obiektyPojemnikow) {
       const w = pojemnik.userData.wymiary
       const polSzerWew = w.szer / 2 - w.grubosc
@@ -276,7 +296,7 @@ function sprawdzWalidacjeKul(dt) {
       kula.material.emissive.setHex(0x000000)
     }
 
-    // 2. Sprawdzenie, czy kula spadła na podłogę (zliczanie upuszczeń + powrót po 5 s)
+    // Detekcja kontaktu z podłogą i odliczanie czasu do automatycznego powrotu kuli
     if (pos.y <= r + 0.02) {
       if (!kula.userData.upuszczenieZliczone) {
         kula.userData.upuszczenieZliczone = true
@@ -293,7 +313,7 @@ function sprawdzWalidacjeKul(dt) {
   })
 }
 
-// 5. Skróty klawiszowe do testów na komputerze
+// Skróty klawiszowe do debugowania i obsługi gry w trybie desktopowym
 window.addEventListener('keydown', (e) => {
   const klawisz = e.key.toLowerCase()
   if (klawisz === 'm') {
@@ -313,9 +333,16 @@ window.addEventListener('keydown', (e) => {
   }
 })
 
-// 6. Główna pętla renderowania
 let poprzedniCzas = 0
 
+/**
+ * Główna pętla klatki WebXR / Three.js:
+ * 1. Oblicza krok czasowy `dt` i prędkości kontrolerów.
+ * 2. Aktualizuje zegar rozgrywki, liczniki premii/kar oraz sprawdza limit czasu.
+ * 3. Przelicza animacje tła, ruch drona oraz orbity kul.
+ * 4. Wykonuje krok symulacji fizycznej `cannon-es` i synchronizuje transformacje siatek 3D.
+ * 5. Waliduje stan kul, aktualizuje efekty cząsteczkowe, laser i radar HUD, po czym renderuje klatkę.
+ */
 renderer.setAnimationLoop((czas) => {
   const dt = poprzedniCzas > 0 ? Math.min((czas - poprzedniCzas) / 1000, 0.05) : 1 / 72
   poprzedniCzas = czas

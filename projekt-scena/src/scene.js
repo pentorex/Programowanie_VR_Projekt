@@ -3,6 +3,9 @@ import * as CANNON from 'https://cdn.jsdelivr.net/npm/cannon-es@0.20.0/dist/cann
 import { VRButton } from 'three/addons/webxr/VRButton.js'
 import { STOL_WYMIARY, STOL_POZYCJA } from './config.js'
 
+/**
+ * Definicje palet kolorystycznych, oświetlenia i mgły dla losowanych wariantów scenerii.
+ */
 const MOTYWY_SCENY = [
   {
     id: 'laboratorium',
@@ -54,6 +57,9 @@ const MOTYWY_SCENY = [
   }
 ]
 
+/**
+ * Usuwa wszystkie obiekty potomne z grupy dekoracji i zwalnia ich zasoby GPU (geometrie oraz materiały).
+ */
 function wyczyscGrupe(grupa) {
   while (grupa.children.length > 0) {
     const dziecko = grupa.children[0]
@@ -69,6 +75,10 @@ function wyczyscGrupe(grupa) {
   }
 }
 
+/**
+ * Tworzy dekoracje 3D właściwe dla wybranego motywu sceny i zwraca funkcję
+ * animującą elementy otoczenia w pętli renderowania.
+ */
 function zbudujDekoracjeMotywu(grupa, idMotywu) {
   wyczyscGrupe(grupa)
 
@@ -192,6 +202,10 @@ function zbudujDekoracjeMotywu(grupa, idMotywu) {
   return () => {}
 }
 
+/**
+ * Inicjalizuje główną scenę Three.js, kamerę, renderer WebGL z obsługą WebXR (`local-floor`),
+ * oświetlenie kierunkowe z cieniami, bryły fizyczne podłogi i stołu oraz menedżer motywów.
+ */
 export function utworzScene(swiatFizyczny, matFizycznyDomyslny) {
   const scena = new THREE.Scene()
   scena.background = new THREE.Color(0x1a1a24)
@@ -219,6 +233,7 @@ export function utworzScene(swiatFizyczny, matFizycznyDomyslny) {
   document.body.appendChild(VRButton.createButton(renderer))
   renderer.xr.setReferenceSpaceType('local-floor')
 
+  // Resetowanie transformacji kamery przy wejściu do sesji VR (pozycję przejmuje tracking gogli)
   renderer.xr.addEventListener('sessionstart', () => {
     kamera.position.set(0, 0, 0)
     kamera.rotation.set(0, 0, 0)
@@ -235,7 +250,7 @@ export function utworzScene(swiatFizyczny, matFizycznyDomyslny) {
     renderer.setSize(window.innerWidth, window.innerHeight)
   })
 
-  // Oświetlenie
+  // Oświetlenie sceny
   const swiatloWypelniajace = new THREE.HemisphereLight(0xdfe6f0, 0x404048, 1.2)
   scena.add(swiatloWypelniajace)
 
@@ -251,7 +266,7 @@ export function utworzScene(swiatFizyczny, matFizycznyDomyslny) {
   swiatloKierunkowe.shadow.camera.bottom = -2.5
   scena.add(swiatloKierunkowe)
 
-  // Podłoga
+  // Podłoga (siatka 3D + nieskończona płaszczyzna fizyczna)
   const podlogaMaterial = new THREE.MeshStandardMaterial({ color: 0x30303a, roughness: 0.8 })
   const podloga = new THREE.Mesh(new THREE.PlaneGeometry(14, 14), podlogaMaterial)
   podloga.rotation.x = -Math.PI / 2
@@ -266,7 +281,7 @@ export function utworzScene(swiatFizyczny, matFizycznyDomyslny) {
   cialoPodlogi.quaternion.setFromEuler(-Math.PI / 2, 0, 0)
   swiatFizyczny.addBody(cialoPodlogi)
 
-  // Stół
+  // Stół roboczy (siatka 3D + statyczny prostopadłościan fizyczny)
   const stolMaterial = new THREE.MeshStandardMaterial({ color: 0x4a3625, roughness: 0.6 })
   const stol = new THREE.Mesh(
     new THREE.BoxGeometry(STOL_WYMIARY.szer, STOL_WYMIARY.wys, STOL_WYMIARY.gleb),
@@ -293,6 +308,10 @@ export function utworzScene(swiatFizyczny, matFizycznyDomyslny) {
   let ostatniIndeksMotywu = -1
   let funkcjaAnimacjiMotywu = () => {}
 
+  /**
+   * Losuje motyw scenerii różny od poprzedniego i aplikuje jego kolorystykę oraz dekoracje.
+   * @returns {string} Nazwa wylosowanego motywu.
+   */
   function wylosujMotywSceny() {
     let indeks = Math.floor(Math.random() * MOTYWY_SCENY.length)
     if (indeks === ostatniIndeksMotywu && MOTYWY_SCENY.length > 1) {

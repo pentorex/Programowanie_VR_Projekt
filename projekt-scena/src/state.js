@@ -1,5 +1,8 @@
 import { STAN_GRY, POZIOM_TRUDNOSCI, KLUCZ_REKORDU } from './config.js'
 
+/**
+ * Odczytuje zapisane rekordy dla poszczególnych poziomów trudności z localStorage.
+ */
 function wczytajRekordy() {
   try {
     const surowe = localStorage.getItem(KLUCZ_REKORDU)
@@ -16,6 +19,9 @@ function wczytajRekordy() {
   }
 }
 
+/**
+ * Centralny obiekt przechowujący bieżący stan aplikacji, statystyki rundy oraz rekordy.
+ */
 export const stan = {
   stanGry: STAN_GRY.MENU,
   poziomTrudnosci: POZIOM_TRUDNOSCI.LATWY,
@@ -30,6 +36,11 @@ export const stan = {
   najlepszeWyniki: wczytajRekordy()
 }
 
+/**
+ * Formatuje wartość czasu w sekundach do postaci `MM:SS.d` (z dokładnością do dziesiątych części sekundy).
+ * @param {number} sekundy - Czas w sekundach.
+ * @returns {string} Sformatowany ciąg znaków.
+ */
 export function formatujCzas(sekundy) {
   const bezpieczne = Math.max(0, sekundy)
   const min = Math.floor(bezpieczne / 60)
@@ -38,6 +49,11 @@ export function formatujCzas(sekundy) {
   return `${String(min).padStart(2, '0')}:${String(sek).padStart(2, '0')}.${dziesiate}`
 }
 
+/**
+ * Tworzy czytelną etykietę najlepszego wyniku dla zadanego poziomu trudności.
+ * @param {string} poziom - Identyfikator poziomu z obiektu `POZIOM_TRUDNOSCI`.
+ * @returns {string} Tekst podsumowujący rekord (`czas - błędy - upuszczenia`).
+ */
 export function sformatujTekstRekordu(poziom) {
   const etykieta = poziom === POZIOM_TRUDNOSCI.LATWY ? 'Rekord (Łatwy)' : 'Rekord (Trudny)'
   const wynik = stan.najlepszeWyniki[poziom]
@@ -47,6 +63,12 @@ export function sformatujTekstRekordu(poziom) {
   return `${etykieta}: ${formatujCzas(wynik.czas)} - ${wynik.bledy} - ${wynik.upuszczenia}`
 }
 
+/**
+ * Porównuje wynik zakończonej rundy z dotychczasowym rekordem poziomu
+ * (według kolejności kryteriów: mniej błędów -> mniej upuszczeń -> krótszy czas)
+ * i zapisuje nowy rekord w localStorage.
+ * @returns {boolean} Wartość true, jeśli ustanowiono nowy rekord.
+ */
 export function zapiszJesliRekord() {
   const poziom = stan.poziomTrudnosci
   const nowy = {
@@ -69,7 +91,7 @@ export function zapiszJesliRekord() {
     try {
       localStorage.setItem(KLUCZ_REKORDU, JSON.stringify(stan.najlepszeWyniki))
     } catch {
-      // Ignoruj brak dostępu do localStorage
+      // Celowe pominięcie błędu przy zablokowanym magazynie przeglądarki
     }
     return true
   }

@@ -7,10 +7,17 @@ const EKRAN_MENU = {
   POZIOMY: 'POZIOMY'
 }
 
+/**
+ * Buduje dwuwymiarowe interfejsy renderowane na teksturach CanvasTexture w przestrzeni 3D:
+ * - przestrzenny panel menu głównego i wyboru poziomu trudności,
+ * - centralny HUD komunikatów błędów oraz podsumowania rundy podpięty do kamery,
+ * - stoper / minutnik w prawym górnym rogu pola widzenia,
+ * - dookólny radar strzałek kierunkowych wskazujących nieposortowane kule poza wzrokiem gracza.
+ */
 export function utworzUI(scena, kamera, akcjeMenu) {
   let aktualnyEkranMenu = EKRAN_MENU.GLOWNE
 
-  // --- PANEL MENU GŁÓWNEGO 3D ---
+  // Przestrzenny panel menu głównego 3D
   const menuGrupa = new THREE.Group()
   menuGrupa.position.set(0, 1.38, -1.05)
   scena.add(menuGrupa)
@@ -31,6 +38,9 @@ export function utworzUI(scena, kamera, akcjeMenu) {
   const przyciskiPoziomow = []
   const aktywnePrzyciskiMenu = []
 
+  /**
+   * Tworzy interaktywny przycisk 3D na panelu menu wraz z dynamicznym odrysowywaniem stanu najazdu.
+   */
   function utworzPrzyciskMenu(etykieta, kolorTla, kolorHover, yLokalne, akcja, docelowaLista) {
     const canvas = document.createElement('canvas')
     canvas.width = 560
@@ -73,6 +83,10 @@ export function utworzUI(scena, kamera, akcjeMenu) {
     return siatka
   }
 
+  /**
+   * Przełącza widoczność podwidoków menu (ekran startowy vs wybór poziomu trudności)
+   * i aktualizuje listę przycisków aktywnych dla raycastingu.
+   */
   function przelaczEkranMenu(nowyEkran) {
     aktualnyEkranMenu = nowyEkran
     aktywnePrzyciskiMenu.length = 0
@@ -94,6 +108,9 @@ export function utworzUI(scena, kamera, akcjeMenu) {
     odswiezTloMenu()
   }
 
+  /**
+   * Renderuje tło panelu menu wraz z aktualnymi rekordami zapisanymi w stanie gry.
+   */
   function odswiezTloMenu() {
     menuCtx.clearRect(0, 0, menuCanvas.width, menuCanvas.height)
 
@@ -175,7 +192,7 @@ export function utworzUI(scena, kamera, akcjeMenu) {
 
   przelaczEkranMenu(EKRAN_MENU.GLOWNE)
 
-  // --- HUD 3D NA ŚRODKU POLA WIDZENIA ---
+  // Centralny HUD komunikatów błędów i ekranu podsumowania (podpięty bezpośrednio do kamery)
   const hudCanvas = document.createElement('canvas')
   hudCanvas.width = 760
   hudCanvas.height = 350
@@ -195,7 +212,7 @@ export function utworzUI(scena, kamera, akcjeMenu) {
   hudSiatka.renderOrder = 999
   kamera.add(hudSiatka)
 
-  // --- STOPER / LICZNIK CZASU W PRAWYM GÓRNYM ROGU ---
+  // Prawy górny licznik czasu rozgrywki (stoper lub minutnik)
   const stoperCanvas = document.createElement('canvas')
   stoperCanvas.width = 360
   stoperCanvas.height = 110
@@ -216,7 +233,7 @@ export function utworzUI(scena, kamera, akcjeMenu) {
   stoperSiatka.visible = false
   kamera.add(stoperSiatka)
 
-  // --- WSKAŹNIK ZAGROŻENIA ZA PLECAMI / PO BOKACH (RADAR 360°) ---
+  // Dookólny radar kierunkowy dla kul znajdujących się poza stożkiem widzenia gracza
   const radarCanvas = document.createElement('canvas')
   radarCanvas.width = 512
   radarCanvas.height = 512
@@ -240,6 +257,10 @@ export function utworzUI(scena, kamera, akcjeMenu) {
   const lokalnaPozycjaKuli = new THREE.Vector3()
   const PROG_KATA_WIDZENIA = THREE.MathUtils.degToRad(42)
 
+  /**
+   * Rzutuje pozycje nieposortowanych kul do lokalnego układu współrzędnych głowy gracza (`kamera`)
+   * i rysuje na obwodzie HUD groty strzałek wskazujące kierunek do kul poza polem widzenia.
+   */
   function aktualizujRadarKul(obiektyKul, kontroler0, kontroler1) {
     if (stan.stanGry !== STAN_GRY.GRA) {
       radarSiatka.visible = false
@@ -257,7 +278,6 @@ export function utworzUI(scena, kamera, akcjeMenu) {
       if (!kula.userData.aktywna || kula.userData.zaliczona) continue
       if (kontroler0?.userData.trzymany === kula || kontroler1?.userData.trzymany === kula) continue
 
-      // Przeliczenie pozycji kuli ze świata do lokalnej przestrzeni gogli (przód kamery to -Z)
       lokalnaPozycjaKuli.copy(kula.position)
       kamera.worldToLocal(lokalnaPozycjaKuli)
 
@@ -266,12 +286,10 @@ export function utworzUI(scena, kamera, akcjeMenu) {
         -lokalnaPozycjaKuli.z
       )
 
-      // Pomijamy kule, które gracz aktualnie widzi bezpośrednio przed sobą
       if (katOdPrzodu <= PROG_KATA_WIDZENIA) continue
 
       liczbaWskaznikow++
 
-      // Kąt na płaszczyźnie HUD (w Canvas oś Y rośnie w dół, więc odwracamy lokalne Y)
       const katNaHUD = Math.atan2(-lokalnaPozycjaKuli.y, lokalnaPozycjaKuli.x)
       const px = srodek + Math.cos(katNaHUD) * promienOkregu
       const py = srodek + Math.sin(katNaHUD) * promienOkregu
@@ -285,7 +303,6 @@ export function utworzUI(scena, kamera, akcjeMenu) {
       radarCtx.rotate(katNaHUD)
       radarCtx.scale(skalaStrzalki, skalaStrzalki)
 
-      // Grot strzałki skierowany na zewnątrz okręgu w stronę niewidocznej kuli
       radarCtx.beginPath()
       radarCtx.moveTo(18, 0)
       radarCtx.lineTo(-12, -12)
@@ -310,6 +327,9 @@ export function utworzUI(scena, kamera, akcjeMenu) {
 
   let ostatniKluczStopera = ''
 
+  /**
+   * Odświeża teksturę zegara gry (z buforowaniem klucza stanu, aby uniknąć zbędnych uploadów GPU).
+   */
   function aktualizujStoperHUD() {
     if (stan.stanGry !== STAN_GRY.GRA) {
       stoperSiatka.visible = false
@@ -367,6 +387,10 @@ export function utworzUI(scena, kamera, akcjeMenu) {
     stoperTekstura.needsUpdate = true
   }
 
+  /**
+   * Rysuje centralny panel HUD: licznik błędów ('X') podczas rozgrywki
+   * lub kartę podsumowania wyniku po wygranej / przegranej.
+   */
   function aktualizujHUD() {
     hudCtx.clearRect(0, 0, hudCanvas.width, hudCanvas.height)
 

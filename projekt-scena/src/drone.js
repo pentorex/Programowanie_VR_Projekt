@@ -2,7 +2,16 @@ import * as THREE from 'three'
 import { STAN_GRY, STAN_DRONA } from './config.js'
 import { stan } from './state.js'
 
+/**
+ * Tworzy i zarządza autonomicznym dronem bonusowym poruszającym się nad pojemnikami.
+ * Dron działa w oparciu o trójstanową maszynę stanów: PATROL -> SKANOWANIE -> ZMIANA_CELU.
+ * Trafienie kulą w aktualnie skanowany pojemnik przyznaje graczowi premię czasową.
+ *
+ * @param {THREE.Scene} scena - Główna scena Three.js.
+ * @param {THREE.Group[]} obiektyPojemnikow - Tablica siatek 3D pojemników wyznaczających węzły trasy.
+ */
 export function utworzDrona(scena, obiektyPojemnikow) {
+  // Węzły nawigacyjne umieszczone bezpośrednio nad środkami pojemników na wysokości 1.24 m
   const wezlyGrafu = obiektyPojemnikow.map(
     (pojemnik) => new THREE.Vector3(pojemnik.position.x, 1.24, pojemnik.position.z)
   )
@@ -28,6 +37,7 @@ export function utworzDrona(scena, obiektyPojemnikow) {
   dronPierscien.rotation.x = Math.PI / 2
   dronGrupa.add(dronPierscien)
 
+  // Stożkowa wiązka skanera wyświetlana wyłącznie w stanie SKANOWANIE
   const wiazkaSkaneraMat = new THREE.MeshBasicMaterial({
     color: 0xffcc00,
     transparent: true,
@@ -54,6 +64,10 @@ export function utworzDrona(scena, obiektyPojemnikow) {
 
   const wektorRuchu = new THREE.Vector3()
 
+  /**
+   * Przełącza stan drona i aktualizuje jego sygnalizację wizualną (kolor korpusu oraz widoczność wiązki).
+   * @param {string} nowyStan - Docelowy stan z obiektu `STAN_DRONA`.
+   */
   function przejdzDoStanu(nowyStan) {
     dron.stan = nowyStan
     dron.licznikSkanowania = 0
@@ -76,12 +90,20 @@ export function utworzDrona(scena, obiektyPojemnikow) {
     }
   }
 
+  /**
+   * Przywraca drona na pozycję początkową i resetuje jego stan do patrolu.
+   */
   function zresetuj() {
     dron.indeksCelu = 0
     dronGrupa.position.copy(wezlyGrafu[0])
     przejdzDoStanu(STAN_DRONA.PATROL)
   }
 
+  /**
+   * Aktualizuje logikę przelotu, animację zawisu oraz przejścia między stanami w każdej klatce.
+   * @param {number} dt - Krok czasowy klatki w sekundach.
+   * @param {number} czasSek - Całkowity czas działania aplikacji w sekundach.
+   */
   function aktualizuj(dt, czasSek) {
     dronPierscien.rotation.z = czasSek * 2.5
 
@@ -122,6 +144,7 @@ export function utworzDrona(scena, obiektyPojemnikow) {
       }
 
       case STAN_DRONA.ZMIANA_CELU: {
+        // Wybór kolejnego węzła z gwarancją braku powtórzenia bieżącego pojemnika
         let nowyIndeks = Math.floor(Math.random() * wezlyGrafu.length)
         if (nowyIndeks === dron.indeksCelu) {
           nowyIndeks = (dron.indeksCelu + 1) % wezlyGrafu.length

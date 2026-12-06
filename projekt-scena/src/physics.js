@@ -1,6 +1,10 @@
 import * as CANNON from 'https://cdn.jsdelivr.net/npm/cannon-es@0.20.0/dist/cannon-es.js'
 import { STOL_WYMIARY, STOL_POZYCJA } from './config.js'
 
+/**
+ * Tworzy i konfiguruje świat fizyczny silnika cannon-es z grawitacją ziemską,
+ * algorytmem SAPBroadphase oraz materiałami kontaktowymi określającymi tarcie i sprężystość.
+ */
 export function utworzSwiatFizyczny() {
   const swiatFizyczny = new CANNON.World()
   swiatFizyczny.gravity.set(0, -9.81, 0)
@@ -27,6 +31,10 @@ export function utworzSwiatFizyczny() {
   return { swiatFizyczny, matFizycznyDomyslny, matFizycznyKula }
 }
 
+/**
+ * Wypycha sferę o środku `pos` i promieniu `r` poza objętość wyrównanego osiowo prostopadłościanu (AABB),
+ * zapobiegając przenikaniu kinematycznie trzymanej kuli przez bryły statyczne.
+ */
 function wypchnijKuleZProstopadloscianu(pos, r, minX, maxX, minY, maxY, minZ, maxZ) {
   const najblizszyX = Math.max(minX, Math.min(pos.x, maxX))
   const najblizszyY = Math.max(minY, Math.min(pos.y, maxY))
@@ -46,6 +54,7 @@ function wypchnijKuleZProstopadloscianu(pos, r, minX, maxX, minY, maxY, minZ, ma
     pos.y += (dy / dystans) * penetracja
     pos.z += (dz / dystans) * penetracja
   } else {
+    // Obsługa przypadku brzegowego, gdy środek kuli znalazł się dokładnie wewnątrz prostopadłościanu
     const penGora = maxY - pos.y + r
     const penLewo = pos.x - minX + r
     const penPrawo = maxX - pos.x + r
@@ -61,6 +70,10 @@ function wypchnijKuleZProstopadloscianu(pos, r, minX, maxX, minY, maxY, minZ, ma
   }
 }
 
+/**
+ * Koryguje pozycję kuli przenoszonej przez kontroler (ciało KINEMATIC),
+ * wymuszając brak kolizji z podłogą, blatem stołu, ściankami pojemników oraz pozostałymi kulami.
+ */
 export function ograniczPozycjeTrzymanejKuli(kula, docelowaPozycja, obiektyPojemnikow, obiektyKul) {
   const r = kula.userData.promien
 
@@ -68,6 +81,7 @@ export function ograniczPozycjeTrzymanejKuli(kula, docelowaPozycja, obiektyPojem
     docelowaPozycja.y = r
   }
 
+  // Kolizja z bryłą stołu
   wypchnijKuleZProstopadloscianu(
     docelowaPozycja,
     r,
@@ -79,6 +93,7 @@ export function ograniczPozycjeTrzymanejKuli(kula, docelowaPozycja, obiektyPojem
     STOL_POZYCJA.z + STOL_WYMIARY.gleb / 2
   )
 
+  // Kolizja z pięcioma ściankami każdego pojemnika
   for (const pojemnik of obiektyPojemnikow) {
     const w = pojemnik.userData.wymiary
     const px = pojemnik.position.x
@@ -93,7 +108,7 @@ export function ograniczPozycjeTrzymanejKuli(kula, docelowaPozycja, obiektyPojem
       py, py + g,
       pz - w.gleb / 2, pz + w.gleb / 2
     )
-    // Przód i tył
+    // Ścianka przednia i tylna
     wypchnijKuleZProstopadloscianu(
       docelowaPozycja, r,
       px - w.szer / 2, px + w.szer / 2,
@@ -106,7 +121,7 @@ export function ograniczPozycjeTrzymanejKuli(kula, docelowaPozycja, obiektyPojem
       py + g, py + w.wys,
       pz - w.gleb / 2, pz - w.gleb / 2 + g
     )
-    // Lewa i prawa ścianka
+    // Ścianka lewa i prawa
     wypchnijKuleZProstopadloscianu(
       docelowaPozycja, r,
       px - w.szer / 2, px - w.szer / 2 + g,
@@ -121,6 +136,7 @@ export function ograniczPozycjeTrzymanejKuli(kula, docelowaPozycja, obiektyPojem
     )
   }
 
+  // Kolizja sfera-sfera z pozostałymi aktywnymi kulami
   for (const innaKula of obiektyKul) {
     if (innaKula === kula) continue
     const minDystans = r + innaKula.userData.promien
