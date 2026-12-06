@@ -118,7 +118,6 @@ export function utworzUI(scena, kamera, akcjeMenu) {
     if (aktualnyEkranMenu === EKRAN_MENU.GLOWNE) {
       menuCtx.fillText('Trafienie w podświetlony przez drona pojemnik = -2.0s', menuCanvas.width / 2, 106)
 
-      // Dwa osobne rekordy poniżej przycisku WYJŚCIE
       menuCtx.font = 'bold 26px sans-serif'
       menuCtx.fillStyle = '#44ff88'
       menuCtx.fillText(sformatujTekstRekordu(POZIOM_TRUDNOSCI.LATWY), menuCanvas.width / 2, 434)
@@ -132,7 +131,6 @@ export function utworzUI(scena, kamera, akcjeMenu) {
     menuTekstura.needsUpdate = true
   }
 
-  // Przyciski ekranu głównego
   utworzPrzyciskMenu(
     'START',
     '#1f7a3f',
@@ -150,7 +148,6 @@ export function utworzUI(scena, kamera, akcjeMenu) {
     przyciskiGlowne
   )
 
-  // Przyciski ekranu wyboru poziomu trudności
   utworzPrzyciskMenu(
     'ŁATWY (6 kul)',
     '#1f7a3f',
@@ -218,6 +215,98 @@ export function utworzUI(scena, kamera, akcjeMenu) {
   stoperSiatka.renderOrder = 999
   stoperSiatka.visible = false
   kamera.add(stoperSiatka)
+
+  // --- WSKAŹNIK ZAGROŻENIA ZA PLECAMI / PO BOKACH (RADAR 360°) ---
+  const radarCanvas = document.createElement('canvas')
+  radarCanvas.width = 512
+  radarCanvas.height = 512
+  const radarCtx = radarCanvas.getContext('2d')
+  const radarTekstura = new THREE.CanvasTexture(radarCanvas)
+
+  const radarSiatka = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.46, 0.46),
+    new THREE.MeshBasicMaterial({
+      map: radarTekstura,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false
+    })
+  )
+  radarSiatka.position.set(0, 0, -0.65)
+  radarSiatka.renderOrder = 998
+  radarSiatka.visible = false
+  kamera.add(radarSiatka)
+
+  const lokalnaPozycjaKuli = new THREE.Vector3()
+  const PROG_KATA_WIDZENIA = THREE.MathUtils.degToRad(42)
+
+  function aktualizujRadarKul(obiektyKul, kontroler0, kontroler1) {
+    if (stan.stanGry !== STAN_GRY.GRA) {
+      radarSiatka.visible = false
+      return
+    }
+
+    kamera.updateMatrixWorld(true)
+    radarCtx.clearRect(0, 0, radarCanvas.width, radarCanvas.height)
+
+    const srodek = radarCanvas.width / 2
+    const promienOkregu = 216
+    let liczbaWskaznikow = 0
+
+    for (const kula of obiektyKul) {
+      if (!kula.userData.aktywna || kula.userData.zaliczona) continue
+      if (kontroler0?.userData.trzymany === kula || kontroler1?.userData.trzymany === kula) continue
+
+      // Przeliczenie pozycji kuli ze świata do lokalnej przestrzeni gogli (przód kamery to -Z)
+      lokalnaPozycjaKuli.copy(kula.position)
+      kamera.worldToLocal(lokalnaPozycjaKuli)
+
+      const katOdPrzodu = Math.atan2(
+        Math.hypot(lokalnaPozycjaKuli.x, lokalnaPozycjaKuli.y),
+        -lokalnaPozycjaKuli.z
+      )
+
+      // Pomijamy kule, które gracz aktualnie widzi bezpośrednio przed sobą
+      if (katOdPrzodu <= PROG_KATA_WIDZENIA) continue
+
+      liczbaWskaznikow++
+
+      // Kąt na płaszczyźnie HUD (w Canvas oś Y rośnie w dół, więc odwracamy lokalne Y)
+      const katNaHUD = Math.atan2(-lokalnaPozycjaKuli.y, lokalnaPozycjaKuli.x)
+      const px = srodek + Math.cos(katNaHUD) * promienOkregu
+      const py = srodek + Math.sin(katNaHUD) * promienOkregu
+
+      const czyZaPlecami = lokalnaPozycjaKuli.z > 0
+      const skalaStrzalki = kula.userData.rozmiar === 'duzy' ? 1.2 : 0.88
+      const kolorWypelnienia = kula.userData.kolor === 'czerwony' ? '#ff4444' : '#4499ff'
+
+      radarCtx.save()
+      radarCtx.translate(px, py)
+      radarCtx.rotate(katNaHUD)
+      radarCtx.scale(skalaStrzalki, skalaStrzalki)
+
+      // Grot strzałki skierowany na zewnątrz okręgu w stronę niewidocznej kuli
+      radarCtx.beginPath()
+      radarCtx.moveTo(18, 0)
+      radarCtx.lineTo(-12, -12)
+      radarCtx.lineTo(-6, 0)
+      radarCtx.lineTo(-12, 12)
+      radarCtx.closePath()
+
+      radarCtx.fillStyle = kolorWypelnienia
+      radarCtx.fill()
+
+      radarCtx.lineWidth = czyZaPlecami ? 3.2 : 2.0
+      radarCtx.strokeStyle = czyZaPlecami ? '#ffdd44' : '#ffffff'
+      radarCtx.stroke()
+      radarCtx.restore()
+    }
+
+    radarSiatka.visible = liczbaWskaznikow > 0
+    if (radarSiatka.visible) {
+      radarTekstura.needsUpdate = true
+    }
+  }
 
   let ostatniKluczStopera = ''
 
@@ -358,7 +447,7 @@ export function utworzUI(scena, kamera, akcjeMenu) {
 
       hudCtx.font = 'bold 36px sans-serif'
       hudCtx.fillStyle = '#ffffff'
-      hudCtx.fillText(`KONIEC GRY!`, hudCanvas.width / 2, 114)
+      hudCtx.fillText(`KONIEC GRY! (${etykietaPoziomu})`, hudCanvas.width / 2, 114)
 
       hudCtx.font = '24px sans-serif'
       hudCtx.fillStyle = '#b8c4d8'
@@ -385,6 +474,7 @@ export function utworzUI(scena, kamera, akcjeMenu) {
     pokazMenuGlowne: () => przelaczEkranMenu(EKRAN_MENU.GLOWNE),
     odswiezTloMenu,
     aktualizujHUD,
-    aktualizujStoperHUD
+    aktualizujStoperHUD,
+    aktualizujRadarKul
   }
 }

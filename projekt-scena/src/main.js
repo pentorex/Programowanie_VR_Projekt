@@ -22,10 +22,11 @@ import {
 import { utworzDrona } from './drone.js'
 import { utworzUI } from './ui.js'
 import { utworzKontrolery, zawibruj } from './controllers.js'
+import { utworzSystemEfektow } from './effects.js'
 
-// 1. Inicjalizacja fizyki, sceny oraz obiektów 3D
+// 1. Inicjalizacja fizyki, sceny, obiektów 3D oraz efektów wizualnych
 const { swiatFizyczny, matFizycznyDomyslny, matFizycznyKula } = utworzSwiatFizyczny()
-const { scena, kamera, renderer, wylosujMotywSceny } = utworzScene(
+const { scena, kamera, renderer, wylosujMotywSceny, aktualizujAnimacjeMotywu } = utworzScene(
   swiatFizyczny,
   matFizycznyDomyslny
 )
@@ -36,6 +37,7 @@ const { obiektyPojemnikow, obiektyKul } = utworzObiektyGry(
   matFizycznyKula
 )
 const dronSystem = utworzDrona(scena, obiektyPojemnikow)
+const systemEfektow = utworzSystemEfektow(scena, obiektyKul)
 
 let kontroler0 = null
 let kontroler1 = null
@@ -56,6 +58,7 @@ function rozpocznijGreNaPoziomie(poziom) {
   stan.stanGry = STAN_GRY.GRA
 
   wylosujMotywSceny()
+  systemEfektow.zresetujSmugi()
 
   ui.menuGrupa.visible = false
   zresetujEmisjePojemnikow(obiektyPojemnikow)
@@ -73,6 +76,7 @@ function wrocDoMenu() {
   stan.czasBonusuStopera = 0
   stan.czasKaryStopera = 0
   stan.pozostalyCzas = null
+  systemEfektow.zresetujSmugi()
   zresetujEmisjePojemnikow(obiektyPojemnikow)
   dronSystem.zresetuj()
   obiektyKul.forEach((kula) => {
@@ -201,6 +205,7 @@ function sprawdzWalidacjeKul(dt) {
           kula.material.emissive.setHex(impuls ? 0xaa3300 : 0x220000)
 
           if (kula.userData.czasWZlymPojemniku >= CZAS_POWROTU_ZE_ZLEGO_POJEMNIKA) {
+            systemEfektow.wyzwolRozblyskCzasteczek(kula.position, 0xff3333, 24)
             przywrocKuleNaStol(kula, kontroler0, kontroler1)
 
             stan.liczbaBledow = Math.min(MAX_BLEDOW, stan.liczbaBledow + 1)
@@ -252,6 +257,12 @@ function sprawdzWalidacjeKul(dt) {
             ui.aktualizujStoperHUD()
             dronSystem.przejdzDoStanu(STAN_DRONA.ZMIANA_CELU)
           }
+
+          systemEfektow.wyzwolRozblyskCzasteczek(
+            kula.position,
+            czySkanowanyPrzezDrona ? 0xffdd44 : 0x66ff88,
+            czySkanowanyPrzezDrona ? 42 : 24
+          )
 
           sygnalizujPoprawneOdlozenie(pojemnik, czySkanowanyPrzezDrona)
           sprawdzWarunekZwyciestwa()
@@ -337,6 +348,7 @@ renderer.setAnimationLoop((czas) => {
     ui.aktualizujStoperHUD()
   }
 
+  aktualizujAnimacjeMotywu(czasSek)
   dronSystem.aktualizuj(dt, czasSek)
 
   if (stan.stanGry === STAN_GRY.GRA) {
@@ -370,7 +382,9 @@ renderer.setAnimationLoop((czas) => {
   })
 
   sprawdzWalidacjeKul(dt)
+  systemEfektow.aktualizuj(dt, stan.stanGry === STAN_GRY.GRA)
   systemKontrolerow.aktualizujWskazywanie()
+  ui.aktualizujRadarKul(obiektyKul, kontroler0, kontroler1)
 
   renderer.render(scena, kamera)
 })

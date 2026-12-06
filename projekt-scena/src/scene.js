@@ -77,18 +77,28 @@ function zbudujDekoracjeMotywu(grupa, idMotywu) {
       new THREE.BoxGeometry(1.0, 1.0, 1.0),
       new THREE.MeshStandardMaterial({ color: 0x00ffcc, wireframe: true })
     )
-    szescian.position.set(1.5, 0.5, -1.2)
+    szescian.position.set(1.5, 0.55, -1.2)
     grupa.add(szescian)
 
-    const okrag = new THREE.Mesh(
-      new THREE.RingGeometry(1.8, 1.85, 48),
-      new THREE.MeshBasicMaterial({ color: 0x00ffcc, side: THREE.DoubleSide })
-    )
+    const okragMat = new THREE.MeshBasicMaterial({
+      color: 0x00ffcc,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.7
+    })
+    const okrag = new THREE.Mesh(new THREE.RingGeometry(1.8, 1.86, 48), okragMat)
     okrag.rotation.x = -Math.PI / 2
     okrag.position.y = 0.005
     grupa.add(okrag)
-  } else if (idMotywu === 'kosmos') {
-    // Chmura gwiazd otaczająca stację
+
+    return (czasSek) => {
+      szescian.rotation.y = czasSek * 0.35
+      szescian.position.y = 0.55 + Math.sin(czasSek * 1.6) * 0.04
+      okragMat.opacity = 0.45 + Math.abs(Math.sin(czasSek * 1.8)) * 0.45
+    }
+  }
+
+  if (idMotywu === 'kosmos') {
     const liczbaGwiazd = 260
     const pozycje = new Float32Array(liczbaGwiazd * 3)
     for (let i = 0; i < liczbaGwiazd; i++) {
@@ -106,7 +116,6 @@ function zbudujDekoracjeMotywu(grupa, idMotywu) {
     )
     grupa.add(gwiazdy)
 
-    // Pierścień orbitalny w oddali
     const pierscien = new THREE.Mesh(
       new THREE.TorusGeometry(4.5, 0.06, 12, 64),
       new THREE.MeshStandardMaterial({ color: 0x4488ee, emissive: 0x112244, wireframe: true })
@@ -114,9 +123,21 @@ function zbudujDekoracjeMotywu(grupa, idMotywu) {
     pierscien.position.set(0, 1.6, -2.5)
     pierscien.rotation.x = 0.35
     grupa.add(pierscien)
-  } else if (idMotywu === 'magazyn') {
-    // Regały / słupy przemysłowe po bokach
+
+    return (czasSek) => {
+      gwiazdy.rotation.y = czasSek * 0.03
+      pierscien.rotation.z = czasSek * 0.12
+      pierscien.rotation.y = Math.sin(czasSek * 0.25) * 0.25
+    }
+  }
+
+  if (idMotywu === 'magazyn') {
     const matSlupa = new THREE.MeshStandardMaterial({ color: 0xd97724, roughness: 0.5 })
+    const matSygnalizator = new THREE.MeshStandardMaterial({
+      color: 0xffaa00,
+      emissive: 0xff6600,
+      emissiveIntensity: 0.6
+    })
     const pozycjeSlupow = [
       [-1.7, 1.1, -1.6],
       [1.7, 1.1, -1.6],
@@ -128,16 +149,26 @@ function zbudujDekoracjeMotywu(grupa, idMotywu) {
       slup.position.set(x, y, z)
       slup.castShadow = true
       grupa.add(slup)
+
+      const pas = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.08, 0.16), matSygnalizator)
+      pas.position.set(x, 1.95, z)
+      grupa.add(pas)
     })
-  } else if (idMotywu === 'dziedziniec') {
-    // Stylizowane drzewka po bokach
+
+    return (czasSek) => {
+      matSygnalizator.emissiveIntensity = 0.35 + Math.abs(Math.sin(czasSek * 2.4)) * 0.85
+    }
+  }
+
+  if (idMotywu === 'dziedziniec') {
     const matPnia = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.9 })
     const matKorony = new THREE.MeshStandardMaterial({ color: 0x2e8b57, roughness: 0.7 })
+    const korony = []
 
     ;[
       [-1.6, -1.5],
       [1.6, -1.5]
-    ].forEach(([x, z]) => {
+    ].forEach(([x, z], idx) => {
       const pien = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 0.9, 10), matPnia)
       pien.position.set(x, 0.45, z)
       pien.castShadow = true
@@ -147,8 +178,18 @@ function zbudujDekoracjeMotywu(grupa, idMotywu) {
       korona.position.set(x, 1.15, z)
       korona.castShadow = true
       grupa.add(korona)
+      korony.push({ mesh: korona, faza: idx * 1.4 })
     })
+
+    return (czasSek) => {
+      korony.forEach((k) => {
+        k.mesh.rotation.z = Math.sin(czasSek * 1.3 + k.faza) * 0.08
+        k.mesh.rotation.x = Math.cos(czasSek * 1.0 + k.faza) * 0.05
+      })
+    }
   }
+
+  return () => {}
 }
 
 export function utworzScene(swiatFizyczny, matFizycznyDomyslny) {
@@ -246,11 +287,11 @@ export function utworzScene(swiatFizyczny, matFizycznyDomyslny) {
   })
   swiatFizyczny.addBody(cialoStolu)
 
-  // Grupa na dekoracje losowanego motywu sceny
   const motywGrupa = new THREE.Group()
   scena.add(motywGrupa)
 
   let ostatniIndeksMotywu = -1
+  let funkcjaAnimacjiMotywu = () => {}
 
   function wylosujMotywSceny() {
     let indeks = Math.floor(Math.random() * MOTYWY_SCENY.length)
@@ -270,12 +311,17 @@ export function utworzScene(swiatFizyczny, matFizycznyDomyslny) {
     swiatloKierunkowe.color.setHex(motyw.swiatloKierunkoweHex)
     swiatloKierunkowe.intensity = motyw.intensywnoscKierunkowa
 
-    zbudujDekoracjeMotywu(motywGrupa, motyw.id)
+    funkcjaAnimacjiMotywu = zbudujDekoracjeMotywu(motywGrupa, motyw.id)
     return motyw.nazwa
   }
 
-  // Ustaw motyw startowy przy uruchomieniu strony
   wylosujMotywSceny()
 
-  return { scena, kamera, renderer, wylosujMotywSceny }
+  return {
+    scena,
+    kamera,
+    renderer,
+    wylosujMotywSceny,
+    aktualizujAnimacjeMotywu: (czasSek) => funkcjaAnimacjiMotywu(czasSek)
+  }
 }
